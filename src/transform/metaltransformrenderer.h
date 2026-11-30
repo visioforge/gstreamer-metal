@@ -49,7 +49,7 @@ typedef struct {
 
 @interface MetalTransformRenderer : NSObject
 
-- (instancetype)init;
+- (instancetype)initWithDevice:(id<MTLDevice>)device;
 
 - (BOOL)configureWithInputInfo:(GstVideoInfo *)inInfo
                     outputInfo:(GstVideoInfo *)outInfo;

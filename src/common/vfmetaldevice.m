@@ -22,74 +22,252 @@
 #import "vfmetaldevice.h"
 
 GST_DEBUG_CATEGORY (gst_vf_metal_debug);
+#define GST_CAT_DEFAULT gst_vf_metal_debug
 
-@implementation VfMetalDevice {
-    id<MTLDevice> _device;
+struct _GstVfMetalDevice
+{
+  GstObject parent;
+
+  /* id<MTLDevice>, retained: a GObject instance is freed without ARC */
+  void *handle;
+};
+
+G_DEFINE_TYPE (GstVfMetalDevice, gst_vf_metal_device, GST_TYPE_OBJECT);
+
+static void
+gst_vf_metal_device_finalize (GObject * object)
+{
+  GstVfMetalDevice *self = GST_VF_METAL_DEVICE (object);
+
+  if (self->handle)
+    CFRelease (self->handle);
+
+  G_OBJECT_CLASS (gst_vf_metal_device_parent_class)->finalize (object);
 }
 
-+ (instancetype)sharedDevice
+static void
+gst_vf_metal_device_class_init (GstVfMetalDeviceClass * klass)
 {
-    static VfMetalDevice *instance = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        instance = [[VfMetalDevice alloc] initPrivate];
-    });
-    return instance;
+  G_OBJECT_CLASS (klass)->finalize = gst_vf_metal_device_finalize;
+
+  GST_DEBUG_CATEGORY_INIT (gst_vf_metal_debug, "vfmetal", 0,
+      "VF Metal shared infrastructure");
 }
 
-- (instancetype)initPrivate
+static void
+gst_vf_metal_device_init (GstVfMetalDevice * self)
 {
-    self = [super init];
-    if (!self) return nil;
+}
 
-    /* Initialize debug category on first use */
-    static dispatch_once_t catOnce;
-    dispatch_once(&catOnce, ^{
-        GST_DEBUG_CATEGORY_INIT (gst_vf_metal_debug,
-            "vfmetal", 0, "VF Metal shared infrastructure");
-    });
+GstVfMetalDevice *
+gst_vf_metal_device_new (void)
+{
+  id<MTLDevice> handle = nil;
 
-#if TARGET_OS_IOS
-    _device = MTLCreateSystemDefaultDevice();
+  @autoreleasepool {
+#if TARGET_OS_IPHONE
+    handle = MTLCreateSystemDefaultDevice ();
 #else
     /* macOS: prefer discrete GPU if available */
-    NSArray<id<MTLDevice>> *devices = MTLCopyAllDevices();
-    _device = devices.firstObject;
+    NSArray<id<MTLDevice>> *devices = MTLCopyAllDevices ();
+    handle = devices.firstObject;
     for (id<MTLDevice> dev in devices) {
-        if (!dev.isLowPower) {
-            _device = dev;
-            break;
-        }
+      if (!dev.isLowPower) {
+        handle = dev;
+        break;
+      }
     }
 #endif
+  }
 
-    if (!_device) {
-        GST_ERROR ("VfMetalDevice: No Metal device available");
-        return nil;
+  /* The class is initialized only here, so the category exists from now on */
+  GstVfMetalDevice *self = g_object_new (GST_TYPE_VF_METAL_DEVICE, NULL);
+  gst_object_ref_sink (self);
+
+  if (!handle) {
+    GST_ERROR_OBJECT (self, "No Metal device available");
+    gst_object_unref (self);
+    return NULL;
+  }
+
+  self->handle = (__bridge_retained void *) handle;
+  GST_INFO_OBJECT (self, "Using device '%s'", handle.name.UTF8String);
+
+  return self;
+}
+
+id<MTLDevice>
+gst_vf_metal_device_get_handle (GstVfMetalDevice * device)
+{
+  g_return_val_if_fail (GST_IS_VF_METAL_DEVICE (device), nil);
+
+  return (__bridge id<MTLDevice>) device->handle;
+}
+
+/* --- GstContext sharing, after gst-libs/gst/d3d12/gstd3d12utils.cpp --- */
+
+static GRecMutex context_lock;
+
+gboolean
+gst_vf_metal_handle_set_context (GstElement * element, GstContext * context,
+    GstVfMetalDevice ** device)
+{
+  g_return_val_if_fail (GST_IS_ELEMENT (element), FALSE);
+  g_return_val_if_fail (device != NULL, FALSE);
+
+  if (!context || g_strcmp0 (gst_context_get_context_type (context),
+          GST_VF_METAL_DEVICE_HANDLE_CONTEXT_TYPE) != 0)
+    return FALSE;
+
+  /* A device the element already has is not replaced */
+  if (*device)
+    return TRUE;
+
+  GstVfMetalDevice *other = NULL;
+  if (!gst_structure_get (gst_context_get_structure (context), "device",
+          GST_TYPE_VF_METAL_DEVICE, &other, NULL))
+    return FALSE;
+
+  GST_DEBUG_OBJECT (element, "Found Metal device context %" GST_PTR_FORMAT,
+      other);
+  *device = other;
+
+  return TRUE;
+}
+
+static GstContext *
+context_new (GstVfMetalDevice * device)
+{
+  GstContext *context =
+      gst_context_new (GST_VF_METAL_DEVICE_HANDLE_CONTEXT_TYPE, TRUE);
+
+  gst_structure_set (gst_context_writable_structure (context), "device",
+      GST_TYPE_VF_METAL_DEVICE, device, NULL);
+
+  return context;
+}
+
+gboolean
+gst_vf_metal_handle_context_query (GstElement * element, GstQuery * query,
+    GstVfMetalDevice * device)
+{
+  const gchar *context_type;
+
+  g_return_val_if_fail (GST_IS_ELEMENT (element), FALSE);
+  g_return_val_if_fail (GST_IS_QUERY (query), FALSE);
+
+  if (!device)
+    return FALSE;
+
+  gst_query_parse_context_type (query, &context_type);
+  if (g_strcmp0 (context_type, GST_VF_METAL_DEVICE_HANDLE_CONTEXT_TYPE) != 0)
+    return FALSE;
+
+  GstContext *old_context, *context;
+  gst_query_parse_context (query, &old_context);
+  if (old_context) {
+    context = gst_context_copy (old_context);
+    gst_structure_set (gst_context_writable_structure (context), "device",
+        GST_TYPE_VF_METAL_DEVICE, device, NULL);
+  } else {
+    context = context_new (device);
+  }
+
+  gst_query_set_context (query, context);
+  gst_context_unref (context);
+
+  GST_DEBUG_OBJECT (element, "Answered context query with %" GST_PTR_FORMAT,
+      device);
+
+  return TRUE;
+}
+
+static gboolean
+pad_query (const GValue * item, GValue * value, gpointer user_data)
+{
+  GstPad *pad = g_value_get_object (item);
+
+  if (gst_pad_peer_query (pad, (GstQuery *) user_data)) {
+    g_value_set_boolean (value, TRUE);
+    return FALSE;
+  }
+
+  return TRUE;
+}
+
+static gboolean
+run_query (GstElement * element, GstQuery * query, GstPadDirection direction)
+{
+  GValue res = G_VALUE_INIT;
+  GstIterator *it = direction == GST_PAD_SRC ?
+      gst_element_iterate_src_pads (element) :
+      gst_element_iterate_sink_pads (element);
+
+  g_value_init (&res, G_TYPE_BOOLEAN);
+  g_value_set_boolean (&res, FALSE);
+
+  while (gst_iterator_fold (it, pad_query, &res, query) == GST_ITERATOR_RESYNC)
+    gst_iterator_resync (it);
+  gst_iterator_free (it);
+
+  return g_value_get_boolean (&res);
+}
+
+static void
+run_context_query (GstElement * element, GstVfMetalDevice ** device)
+{
+  GstQuery *query =
+      gst_query_new_context (GST_VF_METAL_DEVICE_HANDLE_CONTEXT_TYPE);
+  GstContext *context = NULL;
+
+  /* Downstream first, then upstream; set_context () fills @device */
+  if (run_query (element, query, GST_PAD_SRC)) {
+    gst_query_parse_context (query, &context);
+    if (context)
+      gst_element_set_context (element, context);
+  }
+
+  if (!*device && run_query (element, query, GST_PAD_SINK)) {
+    gst_query_parse_context (query, &context);
+    if (context)
+      gst_element_set_context (element, context);
+  }
+
+  /* Then the application, which can answer from a sync bus handler */
+  if (!*device) {
+    gst_element_post_message (element,
+        gst_message_new_need_context (GST_OBJECT_CAST (element),
+            GST_VF_METAL_DEVICE_HANDLE_CONTEXT_TYPE));
+  }
+
+  gst_query_unref (query);
+}
+
+gboolean
+gst_vf_metal_ensure_device (GstElement * element, GstVfMetalDevice ** device)
+{
+  g_return_val_if_fail (GST_IS_ELEMENT (element), FALSE);
+  g_return_val_if_fail (device != NULL, FALSE);
+
+  g_rec_mutex_lock (&context_lock);
+
+  if (!*device)
+    run_context_query (element, device);
+
+  if (!*device) {
+    *device = gst_vf_metal_device_new ();
+
+    if (*device) {
+      GstContext *context = context_new (*device);
+
+      gst_element_set_context (element, context);
+      GST_INFO_OBJECT (element, "Posting new Metal device context");
+      gst_element_post_message (element,
+          gst_message_new_have_context (GST_OBJECT_CAST (element), context));
     }
+  }
 
-    GST_INFO ("VfMetalDevice: Using device '%s'", _device.name.UTF8String);
+  g_rec_mutex_unlock (&context_lock);
 
-    return self;
+  return *device != NULL;
 }
-
-- (instancetype)init
-{
-    /* Prevent direct init — use +sharedDevice */
-    return nil;
-}
-
-- (id<MTLDevice>)device
-{
-    return _device;
-}
-
-- (id<MTLLibrary>)compileShaderSource:(NSString *)source
-                                error:(NSError **)error
-{
-    return [_device newLibraryWithSource:source
-                                options:nil
-                                  error:error];
-}
-
-@end

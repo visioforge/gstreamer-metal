@@ -125,6 +125,7 @@ fragment float4 checkerFragment(
 /* --- MetalCompositorRenderer implementation --- */
 
 @implementation MetalCompositorRenderer {
+    id<MTLDevice> _device;
     id<MTLCommandQueue> _commandQueue;
     id<MTLLibrary> _library;
 
@@ -150,18 +151,14 @@ fragment float4 checkerFragment(
     VfMetalTextureCache *_textureCache;
 }
 
-- (instancetype)init
+- (instancetype)initWithDevice:(id<MTLDevice>)device
 {
     self = [super init];
     if (!self) return nil;
 
-    VfMetalDevice *metalDevice = [VfMetalDevice sharedDevice];
-    if (!metalDevice) {
-        GST_ERROR ("MetalCompositorRenderer: No Metal device available");
-        return nil;
-    }
+    _device = device;
 
-    _commandQueue = [metalDevice.device newCommandQueue];
+    _commandQueue = [device newCommandQueue];
     if (!_commandQueue) {
         GST_ERROR ("MetalCompositorRenderer: Failed to create command queue");
         return nil;
@@ -172,7 +169,9 @@ fragment float4 checkerFragment(
         stringByAppendingString:kCompositorShaderSource];
 
     NSError *error = nil;
-    _library = [metalDevice compileShaderSource:fullSource error:&error];
+    _library = [device newLibraryWithSource:fullSource
+                                    options:nil
+                                      error:&error];
     if (!_library) {
         GST_ERROR ("MetalCompositorRenderer: Failed to compile shaders: %s",
               error.localizedDescription.UTF8String);
@@ -180,7 +179,7 @@ fragment float4 checkerFragment(
     }
 
     _textureCache = [[VfMetalTextureCache alloc]
-        initWithDevice:metalDevice.device];
+        initWithDevice:device];
     _yuvOutput = [[VfMetalYUVOutput alloc] init];
 
     return self;
@@ -190,7 +189,7 @@ fragment float4 checkerFragment(
                                              pixelFormat:(MTLPixelFormat)pixelFormat
                                         fragmentFunction:(NSString *)fragName
 {
-    id<MTLDevice> device = [VfMetalDevice sharedDevice].device;
+    id<MTLDevice> device = _device;
 
     MTLRenderPipelineDescriptor *desc =
         [[MTLRenderPipelineDescriptor alloc] init];
@@ -250,7 +249,7 @@ fragment float4 checkerFragment(
 
 - (id<MTLRenderPipelineState>)createCheckerPipelineWithPixelFormat:(MTLPixelFormat)pixelFormat
 {
-    id<MTLDevice> device = [VfMetalDevice sharedDevice].device;
+    id<MTLDevice> device = _device;
 
     MTLRenderPipelineDescriptor *desc =
         [[MTLRenderPipelineDescriptor alloc] init];
@@ -279,7 +278,7 @@ fragment float4 checkerFragment(
         return YES;
     }
 
-    id<MTLDevice> device = [VfMetalDevice sharedDevice].device;
+    id<MTLDevice> device = _device;
 
     /* Set again only once every resource is built, so a rebuild that fails
      * halfway is retried by the next call instead of matching the check

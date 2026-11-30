@@ -57,7 +57,8 @@ gst-launch-1.0 videotestsrc ! video/x-raw,format=BGRA,width=320,height=240 ! \
 
 ## Notes
 
-- The element creates a Metal device singleton shared across all vfmetal elements
+- All vfmetal elements in a pipeline share one Metal device through `GstContext`
+  (`gst.vfmetal.device.handle`); an application can set its own with `gst_element_set_context()`
 - When the pipeline transitions to PAUSED->READY, the window is closed
 - Buffer pool proposal includes `GstVideoMeta` support for efficient memory layout negotiation
 - Classification: `Sink/Video`

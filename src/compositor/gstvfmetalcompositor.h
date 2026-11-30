@@ -24,6 +24,7 @@
 
 #include <gst/gst.h>
 #include <gst/video/video.h>
+#include "vfmetaldevice.h"
 #include <gst/video/gstvideoaggregator.h>
 
 G_BEGIN_DECLS
@@ -92,6 +93,9 @@ struct _GstVfMetalCompositor
 
   /* Metal rendering engine (opaque Obj-C object, cast to MetalCompositorRenderer* in .m) */
   void *renderer;
+
+  /* The device the renderer was built on, shared through GstContext */
+  GstVfMetalDevice *device;
 
   /* Set by each aggregate; the first prepare_frame_start of the frame
    * clears it and snapshots every pad. Aggregator thread only */

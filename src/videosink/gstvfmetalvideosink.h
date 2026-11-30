@@ -24,6 +24,7 @@
 
 #include <gst/gst.h>
 #include <gst/video/video.h>
+#include "vfmetaldevice.h"
 #include <gst/video/gstvideosink.h>
 #include <gst/video/videooverlay.h>
 #include <gst/video/navigation.h>
@@ -57,6 +58,11 @@ struct _GstVfMetalVideoSink
   /* Whether to forward navigation events */
   gboolean handle_events;
 
+  /* The last GstVideoOverlay::set_window_handle, for the renderer built at
+   * NULL_TO_READY when the application set it before */
+  gboolean have_window_handle;
+  guintptr window_handle;
+
   /* Monotonic deadline for the render window to appear, taken on the first
    * frame that finds it missing. GST_CLOCK_TIME_NONE while none is pending.
    * Written from the application thread as well as the streaming one, so it is
@@ -66,6 +72,9 @@ struct _GstVfMetalVideoSink
 
   /* Metal rendering engine (opaque Obj-C object, cast to MetalVideoSinkRenderer* in .m) */
   void *renderer;
+
+  /* The device the renderer was built on, shared through GstContext */
+  GstVfMetalDevice *device;
 };
 
 GST_ELEMENT_REGISTER_DECLARE (vfmetalvideosink);

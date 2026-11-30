@@ -44,6 +44,7 @@ typedef struct {
 } DeinterlaceUniformsGPU;
 
 @implementation MetalDeinterlaceRenderer {
+    id<MTLDevice> _device;
     id<MTLCommandQueue> _commandQueue;
     id<MTLLibrary> _library;
 
@@ -74,22 +75,23 @@ typedef struct {
     BOOL _hasPrevFrame;
 }
 
-- (instancetype)init
+- (instancetype)initWithDevice:(id<MTLDevice>)device
 {
     self = [super init];
     if (!self) return nil;
 
-    VfMetalDevice *metalDevice = [VfMetalDevice sharedDevice];
-    if (!metalDevice) return nil;
+    _device = device;
 
-    _commandQueue = [metalDevice.device newCommandQueue];
+    _commandQueue = [device newCommandQueue];
     if (!_commandQueue) return nil;
 
     NSString *fullSource = [kVfMetalCommonShaderSource
         stringByAppendingString:kDeinterlaceShaderSource];
 
     NSError *error = nil;
-    _library = [metalDevice compileShaderSource:fullSource error:&error];
+    _library = [device newLibraryWithSource:fullSource
+                                    options:nil
+                                      error:&error];
     if (!_library) {
         GST_ERROR ("MetalDeinterlaceRenderer: Failed to compile shaders: %s",
               error.localizedDescription.UTF8String);
@@ -97,9 +99,8 @@ typedef struct {
     }
 
     _textureCache = [[VfMetalTextureCache alloc]
-        initWithDevice:metalDevice.device];
+        initWithDevice:device];
 
-    id<MTLDevice> device = metalDevice.device;
 
     /* Create compute pipelines */
     id<MTLFunction> bobFunc = [_library newFunctionWithName:@"deinterlaceBob"];
@@ -172,7 +173,7 @@ typedef struct {
         return YES;
     }
 
-    id<MTLDevice> device = [VfMetalDevice sharedDevice].device;
+    id<MTLDevice> device = _device;
 
     /* Set again only once every resource is built, so a rebuild that fails
      * halfway is retried by the next call instead of matching the check

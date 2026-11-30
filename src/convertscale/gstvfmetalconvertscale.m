@@ -462,6 +462,62 @@ gst_vf_metal_convertscale_get_property (GObject * object, guint prop_id,
   GST_OBJECT_UNLOCK (self);
 }
 
+/* --- Metal device --- */
+
+/* Takes the device shared through GstContext and builds the renderer on it,
+ * once: both are kept until finalize. */
+static gboolean
+gst_vf_metal_convertscale_open (GstVfMetalConvertScale * self)
+{
+  if (!gst_vf_metal_ensure_device (GST_ELEMENT (self), &self->device)) {
+    GST_ELEMENT_ERROR (self, RESOURCE, NOT_FOUND,
+        ("No Metal device available"), (NULL));
+    return FALSE;
+  }
+
+  if (self->renderer)
+    return TRUE;
+
+  @autoreleasepool {
+    MetalConvertScaleRenderer *renderer = [[MetalConvertScaleRenderer alloc]
+        initWithDevice:gst_vf_metal_device_get_handle (self->device)];
+    if (!renderer) {
+      GST_ELEMENT_ERROR (self, RESOURCE, FAILED,
+          ("Failed to create Metal renderer"), (NULL));
+      return FALSE;
+    }
+    self->renderer = (__bridge_retained void *)renderer;
+  }
+
+  return TRUE;
+}
+
+static void
+gst_vf_metal_convertscale_set_context (GstElement * element,
+    GstContext * context)
+{
+  GstVfMetalConvertScale *self = GST_VF_METAL_CONVERTSCALE (element);
+
+  gst_vf_metal_handle_set_context (element, context, &self->device);
+
+  GST_ELEMENT_CLASS (parent_class)->set_context (element, context);
+}
+
+static gboolean
+gst_vf_metal_convertscale_query (GstBaseTransform * trans,
+    GstPadDirection direction, GstQuery * query)
+{
+  GstVfMetalConvertScale *self = GST_VF_METAL_CONVERTSCALE (trans);
+
+  if (GST_QUERY_TYPE (query) == GST_QUERY_CONTEXT &&
+      gst_vf_metal_handle_context_query (GST_ELEMENT (trans), query,
+          self->device))
+    return TRUE;
+
+  return GST_BASE_TRANSFORM_CLASS (parent_class)->query (trans, direction,
+      query);
+}
+
 /* --- State change --- */
 
 static GstStateChangeReturn
@@ -470,6 +526,10 @@ gst_vf_metal_convertscale_change_state (GstElement * element,
 {
   GstVfMetalConvertScale *self = GST_VF_METAL_CONVERTSCALE (element);
   GstStateChangeReturn ret;
+
+  if (transition == GST_STATE_CHANGE_NULL_TO_READY &&
+      !gst_vf_metal_convertscale_open (self))
+    return GST_STATE_CHANGE_FAILURE;
 
   ret = GST_ELEMENT_CLASS (parent_class)->change_state (element, transition);
 
@@ -508,6 +568,8 @@ gst_vf_metal_convertscale_finalize (GObject * object)
     }
   }
 
+  gst_clear_object (&self->device);
+
   G_OBJECT_CLASS (parent_class)->finalize (object);
 }
 
@@ -529,6 +591,10 @@ gst_vf_metal_convertscale_class_init (GstVfMetalConvertScaleClass * klass)
 
   gstelement_class->change_state =
       GST_DEBUG_FUNCPTR (gst_vf_metal_convertscale_change_state);
+  gstelement_class->set_context =
+      GST_DEBUG_FUNCPTR (gst_vf_metal_convertscale_set_context);
+  basetransform_class->query =
+      GST_DEBUG_FUNCPTR (gst_vf_metal_convertscale_query);
 
   basetransform_class->transform_caps =
       GST_DEBUG_FUNCPTR (gst_vf_metal_convertscale_transform_caps);
@@ -590,15 +656,4 @@ gst_vf_metal_convertscale_init (GstVfMetalConvertScale * self)
   self->pending_add_borders = self->add_borders;
   self->pending_border_color = self->border_color;
   self->negotiated = FALSE;
-
-  @autoreleasepool {
-    MetalConvertScaleRenderer *renderer =
-        [[MetalConvertScaleRenderer alloc] init];
-    if (renderer) {
-      self->renderer = (__bridge_retained void *)renderer;
-    } else {
-      GST_ERROR_OBJECT (self,
-          "Failed to create Metal renderer — no Metal device");
-    }
-  }
 }

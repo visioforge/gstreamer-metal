@@ -53,7 +53,7 @@ typedef struct {
 /* NO until a configure succeeds, and again after one that failed */
 @property (nonatomic, readonly) BOOL configured;
 
-- (instancetype)init;
+- (instancetype)initWithDevice:(id<MTLDevice>)device;
 - (BOOL)configureWithWidth:(int)width
                     height:(int)height
                     format:(GstVideoFormat)format;

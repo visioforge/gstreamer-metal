@@ -29,7 +29,7 @@
 
 @interface MetalVideoSinkRenderer : NSObject
 
-- (instancetype)init;
+- (instancetype)initWithDevice:(id<MTLDevice>)device;
 
 /* Configure for new video format; called from set_caps */
 - (BOOL)configureWithVideoInfo:(GstVideoInfo *)info;

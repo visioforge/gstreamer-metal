@@ -104,6 +104,7 @@ build_uv_transform (VfMetalTransformMethod method, float *mat, float *offset)
 }
 
 @implementation MetalTransformRenderer {
+    id<MTLDevice> _device;
     id<MTLCommandQueue> _commandQueue;
     id<MTLLibrary> _library;
 
@@ -128,22 +129,23 @@ build_uv_transform (VfMetalTransformMethod method, float *mat, float *offset)
     VfMetalTextureCache *_textureCache;
 }
 
-- (instancetype)init
+- (instancetype)initWithDevice:(id<MTLDevice>)device
 {
     self = [super init];
     if (!self) return nil;
 
-    VfMetalDevice *metalDevice = [VfMetalDevice sharedDevice];
-    if (!metalDevice) return nil;
+    _device = device;
 
-    _commandQueue = [metalDevice.device newCommandQueue];
+    _commandQueue = [device newCommandQueue];
     if (!_commandQueue) return nil;
 
     NSString *fullSource = [kVfMetalCommonShaderSource
         stringByAppendingString:kTransformShaderSource];
 
     NSError *error = nil;
-    _library = [metalDevice compileShaderSource:fullSource error:&error];
+    _library = [device newLibraryWithSource:fullSource
+                                    options:nil
+                                      error:&error];
     if (!_library) {
         GST_ERROR ("MetalTransformRenderer: Failed to compile shaders: %s",
               error.localizedDescription.UTF8String);
@@ -151,7 +153,7 @@ build_uv_transform (VfMetalTransformMethod method, float *mat, float *offset)
     }
 
     _textureCache = [[VfMetalTextureCache alloc]
-        initWithDevice:metalDevice.device];
+        initWithDevice:device];
     _yuvOutput = [[VfMetalYUVOutput alloc] init];
 
     return self;
@@ -173,7 +175,7 @@ build_uv_transform (VfMetalTransformMethod method, float *mat, float *offset)
         return YES;
     }
 
-    id<MTLDevice> device = [VfMetalDevice sharedDevice].device;
+    id<MTLDevice> device = _device;
 
     /* Set again only once every resource is built, so a rebuild that fails
      * halfway is retried by the next call instead of matching the check

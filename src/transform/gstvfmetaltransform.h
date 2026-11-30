@@ -24,6 +24,7 @@
 
 #include <gst/gst.h>
 #include <gst/video/video.h>
+#include "vfmetaldevice.h"
 #include <gst/video/gstvideofilter.h>
 
 G_BEGIN_DECLS
@@ -68,6 +69,9 @@ struct _GstVfMetalTransform
 
   /* Metal rendering engine */
   void *renderer;
+
+  /* The device the renderer was built on, shared through GstContext */
+  GstVfMetalDevice *device;
 };
 
 GST_ELEMENT_REGISTER_DECLARE (vfmetaltransform);

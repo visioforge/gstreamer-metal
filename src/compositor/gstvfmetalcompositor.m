@@ -919,6 +919,72 @@ gst_vf_metal_compositor_set_property (GObject * object, guint prop_id,
   }
 }
 
+/* --- Metal device --- */
+
+/* Takes the device shared through GstContext and builds the renderer on it,
+ * once: both are kept until finalize. */
+static gboolean
+gst_vf_metal_compositor_open (GstVfMetalCompositor * self)
+{
+  if (!gst_vf_metal_ensure_device (GST_ELEMENT (self), &self->device)) {
+    GST_ELEMENT_ERROR (self, RESOURCE, NOT_FOUND,
+        ("No Metal device available"), (NULL));
+    return FALSE;
+  }
+
+  if (self->renderer)
+    return TRUE;
+
+  @autoreleasepool {
+    MetalCompositorRenderer *renderer = [[MetalCompositorRenderer alloc]
+        initWithDevice:gst_vf_metal_device_get_handle (self->device)];
+    if (!renderer) {
+      GST_ELEMENT_ERROR (self, RESOURCE, FAILED,
+          ("Failed to create Metal renderer"), (NULL));
+      return FALSE;
+    }
+    self->renderer = (__bridge_retained void *)renderer;
+  }
+
+  return TRUE;
+}
+
+static void
+gst_vf_metal_compositor_set_context (GstElement * element, GstContext * context)
+{
+  GstVfMetalCompositor *self = GST_VF_METAL_COMPOSITOR (element);
+
+  gst_vf_metal_handle_set_context (element, context, &self->device);
+
+  GST_ELEMENT_CLASS (parent_class)->set_context (element, context);
+}
+
+static gboolean
+_src_query (GstAggregator * agg, GstQuery * query)
+{
+  GstVfMetalCompositor *self = GST_VF_METAL_COMPOSITOR (agg);
+
+  if (GST_QUERY_TYPE (query) == GST_QUERY_CONTEXT &&
+      gst_vf_metal_handle_context_query (GST_ELEMENT (agg), query,
+          self->device))
+    return TRUE;
+
+  return GST_AGGREGATOR_CLASS (parent_class)->src_query (agg, query);
+}
+
+static GstStateChangeReturn
+gst_vf_metal_compositor_change_state (GstElement * element,
+    GstStateChange transition)
+{
+  GstVfMetalCompositor *self = GST_VF_METAL_COMPOSITOR (element);
+
+  if (transition == GST_STATE_CHANGE_NULL_TO_READY &&
+      !gst_vf_metal_compositor_open (self))
+    return GST_STATE_CHANGE_FAILURE;
+
+  return GST_ELEMENT_CLASS (parent_class)->change_state (element, transition);
+}
+
 /* --- Finalize --- */
 
 static void
@@ -935,6 +1001,8 @@ gst_vf_metal_compositor_finalize (GObject * object)
       (void)renderer;
     }
   }
+
+  gst_clear_object (&self->device);
 
   G_OBJECT_CLASS (parent_class)->finalize (object);
 }
@@ -998,12 +1066,17 @@ gst_vf_metal_compositor_class_init (GstVfMetalCompositorClass * klass)
   gobject_class->set_property = gst_vf_metal_compositor_set_property;
   gobject_class->finalize = gst_vf_metal_compositor_finalize;
 
+  gstelement_class->change_state =
+      GST_DEBUG_FUNCPTR (gst_vf_metal_compositor_change_state);
+  gstelement_class->set_context =
+      GST_DEBUG_FUNCPTR (gst_vf_metal_compositor_set_context);
   gstelement_class->request_new_pad =
       GST_DEBUG_FUNCPTR (gst_vf_metal_compositor_request_new_pad);
   gstelement_class->release_pad =
       GST_DEBUG_FUNCPTR (gst_vf_metal_compositor_release_pad);
 
   agg_class->sink_query = GST_DEBUG_FUNCPTR (_sink_query);
+  agg_class->src_query = GST_DEBUG_FUNCPTR (_src_query);
   agg_class->src_event = GST_DEBUG_FUNCPTR (_src_event);
   agg_class->fixate_src_caps = GST_DEBUG_FUNCPTR (_fixate_caps);
   agg_class->negotiated_src_caps = GST_DEBUG_FUNCPTR (_negotiated_caps);
@@ -1059,14 +1132,4 @@ gst_vf_metal_compositor_init (GstVfMetalCompositor * self)
 {
   self->background = DEFAULT_BACKGROUND;
   self->zero_size_is_unscaled = DEFAULT_ZERO_SIZE_IS_UNSCALED;
-
-  @autoreleasepool {
-    MetalCompositorRenderer *renderer =
-        [[MetalCompositorRenderer alloc] init];
-    if (renderer) {
-      self->renderer = (__bridge_retained void *)renderer;
-    } else {
-      GST_ERROR_OBJECT (self, "Failed to create Metal renderer — no Metal device");
-    }
-  }
 }

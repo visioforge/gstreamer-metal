@@ -307,6 +307,7 @@ parse_png_lut (const char *path, id<MTLDevice> device, int *outSize)
 /* --- MetalVideoFilterRenderer implementation --- */
 
 @implementation MetalVideoFilterRenderer {
+    id<MTLDevice> _device;
     id<MTLCommandQueue> _commandQueue;
     id<MTLLibrary> _library;
 
@@ -346,18 +347,14 @@ parse_png_lut (const char *path, id<MTLDevice> device, int *outSize)
     VfMetalTextureCache *_textureCache;
 }
 
-- (instancetype)init
+- (instancetype)initWithDevice:(id<MTLDevice>)device
 {
     self = [super init];
     if (!self) return nil;
 
-    VfMetalDevice *metalDevice = [VfMetalDevice sharedDevice];
-    if (!metalDevice) {
-        GST_ERROR ("MetalVideoFilterRenderer: No Metal device available");
-        return nil;
-    }
+    _device = device;
 
-    _commandQueue = [metalDevice.device newCommandQueue];
+    _commandQueue = [device newCommandQueue];
     if (!_commandQueue) {
         GST_ERROR ("MetalVideoFilterRenderer: Failed to create command queue");
         return nil;
@@ -368,7 +365,9 @@ parse_png_lut (const char *path, id<MTLDevice> device, int *outSize)
         stringByAppendingString:kVideoFilterShaderSource];
 
     NSError *error = nil;
-    _library = [metalDevice compileShaderSource:fullSource error:&error];
+    _library = [device newLibraryWithSource:fullSource
+                                    options:nil
+                                      error:&error];
     if (!_library) {
         GST_ERROR ("MetalVideoFilterRenderer: Failed to compile shaders: %s",
               error.localizedDescription.UTF8String);
@@ -376,10 +375,9 @@ parse_png_lut (const char *path, id<MTLDevice> device, int *outSize)
     }
 
     _textureCache = [[VfMetalTextureCache alloc]
-        initWithDevice:metalDevice.device];
+        initWithDevice:device];
 
     /* Create blur/sharpen compute pipelines */
-    id<MTLDevice> device = metalDevice.device;
 
     id<MTLFunction> blurHFunc = [_library newFunctionWithName:@"blurHorizontal"];
     id<MTLFunction> blurVFunc = [_library newFunctionWithName:@"blurVertical"];
@@ -424,7 +422,7 @@ parse_png_lut (const char *path, id<MTLDevice> device, int *outSize)
         return YES;
     }
 
-    id<MTLDevice> device = [VfMetalDevice sharedDevice].device;
+    id<MTLDevice> device = _device;
 
     /* Set again only once every resource is built, so a rebuild that fails
      * halfway is retried by the next call instead of matching the check
@@ -709,9 +707,9 @@ parse_png_lut (const char *path, id<MTLDevice> device, int *outSize)
     }
 }
 
-+ (id<MTLTexture>)lutTextureFromFile:(const char *)path size:(int *)outSize
+- (id<MTLTexture>)lutTextureFromFile:(const char *)path size:(int *)outSize
 {
-    id<MTLDevice> device = [VfMetalDevice sharedDevice].device;
+    id<MTLDevice> device = _device;
     int lutSize = 0;
     id<MTLTexture> tex = nil;
 

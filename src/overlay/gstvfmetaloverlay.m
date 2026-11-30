@@ -350,6 +350,64 @@ gst_vf_metal_overlay_get_property (GObject * object, guint prop_id,
   GST_OBJECT_UNLOCK (self);
 }
 
+/* --- Metal device --- */
+
+/* Takes the device shared through GstContext and builds the renderer on it,
+ * once: both are kept until finalize. */
+static gboolean
+gst_vf_metal_overlay_open (GstVfMetalOverlay * self)
+{
+  if (!gst_vf_metal_ensure_device (GST_ELEMENT (self), &self->device)) {
+    GST_ELEMENT_ERROR (self, RESOURCE, NOT_FOUND,
+        ("No Metal device available"), (NULL));
+    return FALSE;
+  }
+
+  if (self->renderer)
+    return TRUE;
+
+  @autoreleasepool {
+    MetalOverlayRenderer *renderer = [[MetalOverlayRenderer alloc]
+        initWithDevice:gst_vf_metal_device_get_handle (self->device)];
+    if (!renderer) {
+      GST_ELEMENT_ERROR (self, RESOURCE, FAILED,
+          ("Failed to create Metal renderer"), (NULL));
+      return FALSE;
+    }
+    self->renderer = (__bridge_retained void *)renderer;
+  }
+
+  /* A location written before the renderer existed was not loaded */
+  gst_vf_metal_overlay_load_image (self);
+
+  return TRUE;
+}
+
+static void
+gst_vf_metal_overlay_set_context (GstElement * element, GstContext * context)
+{
+  GstVfMetalOverlay *self = GST_VF_METAL_OVERLAY (element);
+
+  gst_vf_metal_handle_set_context (element, context, &self->device);
+
+  GST_ELEMENT_CLASS (parent_class)->set_context (element, context);
+}
+
+static gboolean
+gst_vf_metal_overlay_query (GstBaseTransform * trans,
+    GstPadDirection direction, GstQuery * query)
+{
+  GstVfMetalOverlay *self = GST_VF_METAL_OVERLAY (trans);
+
+  if (GST_QUERY_TYPE (query) == GST_QUERY_CONTEXT &&
+      gst_vf_metal_handle_context_query (GST_ELEMENT (trans), query,
+          self->device))
+    return TRUE;
+
+  return GST_BASE_TRANSFORM_CLASS (parent_class)->query (trans, direction,
+      query);
+}
+
 /* --- State change --- */
 
 static GstStateChangeReturn
@@ -358,6 +416,10 @@ gst_vf_metal_overlay_change_state (GstElement * element,
 {
   GstVfMetalOverlay *self = GST_VF_METAL_OVERLAY (element);
   GstStateChangeReturn ret;
+
+  if (transition == GST_STATE_CHANGE_NULL_TO_READY &&
+      !gst_vf_metal_overlay_open (self))
+    return GST_STATE_CHANGE_FAILURE;
 
   ret = GST_ELEMENT_CLASS (parent_class)->change_state (element, transition);
 
@@ -401,6 +463,8 @@ gst_vf_metal_overlay_finalize (GObject * object)
     }
   }
 
+  gst_clear_object (&self->device);
+
   G_OBJECT_CLASS (parent_class)->finalize (object);
 }
 
@@ -421,6 +485,10 @@ gst_vf_metal_overlay_class_init (GstVfMetalOverlayClass * klass)
 
   gstelement_class->change_state =
       GST_DEBUG_FUNCPTR (gst_vf_metal_overlay_change_state);
+  gstelement_class->set_context =
+      GST_DEBUG_FUNCPTR (gst_vf_metal_overlay_set_context);
+  ((GstBaseTransformClass *) klass)->query =
+      GST_DEBUG_FUNCPTR (gst_vf_metal_overlay_query);
 
   gstvideofilter_class->set_info =
       GST_DEBUG_FUNCPTR (gst_vf_metal_overlay_set_info);
@@ -515,15 +583,6 @@ gst_vf_metal_overlay_init (GstVfMetalOverlay * self)
   self->image_loaded = FALSE;
   g_mutex_init (&self->passthrough_lock);
 
-  @autoreleasepool {
-    MetalOverlayRenderer *renderer =
-        [[MetalOverlayRenderer alloc] init];
-    if (renderer) {
-      self->renderer = (__bridge_retained void *)renderer;
-    } else {
-      GST_ERROR_OBJECT (self, "Failed to create Metal renderer");
-    }
-  }
 
   gst_base_transform_set_passthrough (GST_BASE_TRANSFORM (self), TRUE);
 }
