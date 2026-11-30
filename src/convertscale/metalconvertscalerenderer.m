@@ -61,6 +61,7 @@ typedef struct {
 } ConvertScaleUniformsGPU;
 
 @implementation MetalConvertScaleRenderer {
+    id<MTLDevice> _device;
     id<MTLCommandQueue> _commandQueue;
     id<MTLLibrary> _library;
 
@@ -98,18 +99,14 @@ typedef struct {
     VfMetalTextureCache *_textureCache;
 }
 
-- (instancetype)init
+- (instancetype)initWithDevice:(id<MTLDevice>)device
 {
     self = [super init];
     if (!self) return nil;
 
-    VfMetalDevice *metalDevice = [VfMetalDevice sharedDevice];
-    if (!metalDevice) {
-        GST_ERROR ("MetalConvertScaleRenderer: No Metal device available");
-        return nil;
-    }
+    _device = device;
 
-    _commandQueue = [metalDevice.device newCommandQueue];
+    _commandQueue = [device newCommandQueue];
     if (!_commandQueue) {
         GST_ERROR ("MetalConvertScaleRenderer: Failed to create command queue");
         return nil;
@@ -120,7 +117,9 @@ typedef struct {
         stringByAppendingString:kConvertScaleShaderSource];
 
     NSError *error = nil;
-    _library = [metalDevice compileShaderSource:fullSource error:&error];
+    _library = [device newLibraryWithSource:fullSource
+                                    options:nil
+                                      error:&error];
     if (!_library) {
         GST_ERROR ("MetalConvertScaleRenderer: Failed to compile shaders: %s",
               error.localizedDescription.UTF8String);
@@ -128,7 +127,7 @@ typedef struct {
     }
 
     _textureCache = [[VfMetalTextureCache alloc]
-        initWithDevice:metalDevice.device];
+        initWithDevice:device];
     _yuvOutput = [[VfMetalYUVOutput alloc] init];
 
     return self;
@@ -167,7 +166,7 @@ typedef struct {
 
 - (BOOL)_createPipelinesForFormat:(MTLPixelFormat)renderPixelFormat
 {
-    id<MTLDevice> device = [VfMetalDevice sharedDevice].device;
+    id<MTLDevice> device = _device;
 
     /* Fragment shader names: [inputFormat][method] */
     NSString *fragBilinear[CS_INPUT_COUNT] = {
@@ -250,7 +249,7 @@ typedef struct {
         return YES;
     }
 
-    id<MTLDevice> device = [VfMetalDevice sharedDevice].device;
+    id<MTLDevice> device = _device;
 
     /* Set again only once every resource is built, so a rebuild that fails
      * halfway is retried by the next call instead of matching the check

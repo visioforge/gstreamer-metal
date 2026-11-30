@@ -276,6 +276,75 @@ gst_vf_metal_video_sink_propose_allocation (GstBaseSink * bsink,
   return TRUE;
 }
 
+/* --- Metal device --- */
+
+/* Takes the device shared through GstContext and builds the renderer on it,
+ * once: both are kept until finalize. */
+static gboolean
+gst_vf_metal_video_sink_open (GstVfMetalVideoSink * self)
+{
+  if (!gst_vf_metal_ensure_device (GST_ELEMENT (self), &self->device)) {
+    GST_ELEMENT_ERROR (self, RESOURCE, NOT_FOUND,
+        ("No Metal device available"), (NULL));
+    return FALSE;
+  }
+
+  if (self->renderer)
+    return TRUE;
+
+  @autoreleasepool {
+    MetalVideoSinkRenderer *renderer = [[MetalVideoSinkRenderer alloc]
+        initWithDevice:gst_vf_metal_device_get_handle (self->device)];
+    if (!renderer) {
+      GST_ELEMENT_ERROR (self, RESOURCE, FAILED,
+          ("Failed to create Metal renderer"), (NULL));
+      return FALSE;
+    }
+    self->renderer = (__bridge_retained void *)renderer;
+  }
+
+  /* What the application set before the renderer existed */
+  @autoreleasepool {
+    MetalVideoSinkRenderer *renderer =
+        (__bridge MetalVideoSinkRenderer *)self->renderer;
+    [renderer setForceAspectRatio:self->force_aspect_ratio];
+    [renderer setHandleEvents:self->handle_events];
+    if (self->have_render_rect)
+      [renderer setRenderRectangleX:self->render_rect.x y:self->render_rect.y
+                              width:self->render_rect.w
+                             height:self->render_rect.h];
+    if (self->have_window_handle)
+      [renderer setWindowHandle:self->window_handle
+                          width:GST_VIDEO_SINK_WIDTH (self)
+                         height:GST_VIDEO_SINK_HEIGHT (self)];
+  }
+
+  return TRUE;
+}
+
+static void
+gst_vf_metal_video_sink_set_context (GstElement * element, GstContext * context)
+{
+  GstVfMetalVideoSink *self = GST_VF_METAL_VIDEO_SINK (element);
+
+  gst_vf_metal_handle_set_context (element, context, &self->device);
+
+  GST_ELEMENT_CLASS (parent_class)->set_context (element, context);
+}
+
+static gboolean
+gst_vf_metal_video_sink_query (GstBaseSink * bsink, GstQuery * query)
+{
+  GstVfMetalVideoSink *self = GST_VF_METAL_VIDEO_SINK (bsink);
+
+  if (GST_QUERY_TYPE (query) == GST_QUERY_CONTEXT &&
+      gst_vf_metal_handle_context_query (GST_ELEMENT (bsink), query,
+          self->device))
+    return TRUE;
+
+  return GST_BASE_SINK_CLASS (parent_class)->query (bsink, query);
+}
+
 /* --- State change --- */
 
 static GstStateChangeReturn
@@ -298,6 +367,10 @@ gst_vf_metal_video_sink_change_state (GstElement * element,
     default:
       break;
   }
+
+  if (transition == GST_STATE_CHANGE_NULL_TO_READY &&
+      !gst_vf_metal_video_sink_open (self))
+    return GST_STATE_CHANGE_FAILURE;
 
   ret = GST_ELEMENT_CLASS (parent_class)->change_state (element, transition);
 
@@ -428,6 +501,8 @@ gst_vf_metal_video_sink_finalize (GObject * object)
     }
   }
 
+  gst_clear_object (&self->device);
+
   G_OBJECT_CLASS (parent_class)->finalize (object);
 }
 
@@ -447,6 +522,10 @@ gst_vf_metal_video_sink_set_window_handle (GstVideoOverlay * overlay,
   GST_OBJECT_LOCK (self);
   self->window_deadline = GST_CLOCK_TIME_NONE;
   GST_OBJECT_UNLOCK (self);
+
+  /* Only for a renderer built later: it owns the handle once it exists */
+  self->window_handle = handle;
+  self->have_window_handle = TRUE;
 
   if (self->renderer) {
     @autoreleasepool {
@@ -584,6 +663,9 @@ gst_vf_metal_video_sink_class_init (GstVfMetalVideoSinkClass * klass)
 
   gstelement_class->change_state =
       GST_DEBUG_FUNCPTR (gst_vf_metal_video_sink_change_state);
+  gstelement_class->set_context =
+      GST_DEBUG_FUNCPTR (gst_vf_metal_video_sink_set_context);
+  gstbasesink_class->query = GST_DEBUG_FUNCPTR (gst_vf_metal_video_sink_query);
 
   gstbasesink_class->set_caps =
       GST_DEBUG_FUNCPTR (gst_vf_metal_video_sink_set_caps);
@@ -627,15 +709,4 @@ gst_vf_metal_video_sink_init (GstVfMetalVideoSink * self)
   self->have_render_rect = FALSE;
   self->handle_events = TRUE;
   self->window_deadline = GST_CLOCK_TIME_NONE;
-
-  @autoreleasepool {
-    MetalVideoSinkRenderer *renderer =
-        [[MetalVideoSinkRenderer alloc] init];
-    if (renderer) {
-      self->renderer = (__bridge_retained void *)renderer;
-    } else {
-      GST_ERROR_OBJECT (self,
-          "Failed to create Metal renderer — no Metal device");
-    }
-  }
 }

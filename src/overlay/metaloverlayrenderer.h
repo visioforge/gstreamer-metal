@@ -36,7 +36,7 @@ typedef struct {
 
 @interface MetalOverlayRenderer : NSObject
 
-- (instancetype)init;
+- (instancetype)initWithDevice:(id<MTLDevice>)device;
 
 - (BOOL)configureWithInputInfo:(GstVideoInfo *)inInfo
                     outputInfo:(GstVideoInfo *)outInfo;

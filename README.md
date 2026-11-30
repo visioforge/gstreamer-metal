@@ -169,7 +169,7 @@ GST_PLUGIN_PATH=build ./tests/test-overlay.sh
 gst-vf-metal/
 ├── src/
 │   ├── common/                     # Shared Metal infrastructure
-│   │   ├── vfmetaldevice.h/.m      # Metal device singleton
+│   │   ├── vfmetaldevice.h/.m      # Metal device, shared through GstContext
 │   │   ├── vfmetaltextureutil.h/.m  # Texture cache, format helpers
 │   │   ├── vfmetalshaders.h/.m     # Shared shader source (YUV matrices, compute kernels)
 │   │   └── vfmetalyuvoutput.h/.m   # YUV output conversion

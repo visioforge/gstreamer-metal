@@ -41,7 +41,7 @@ typedef struct {
 
 @interface MetalDeinterlaceRenderer : NSObject
 
-- (instancetype)init;
+- (instancetype)initWithDevice:(id<MTLDevice>)device;
 
 - (BOOL)configureWithInfo:(GstVideoInfo *)info;
 

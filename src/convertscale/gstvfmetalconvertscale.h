@@ -24,6 +24,7 @@
 
 #include <gst/gst.h>
 #include <gst/video/video.h>
+#include "vfmetaldevice.h"
 #include <gst/base/gstbasetransform.h>
 
 G_BEGIN_DECLS
@@ -63,6 +64,9 @@ struct _GstVfMetalConvertScale
 
   /* Metal rendering engine (opaque Obj-C object) */
   void *renderer;
+
+  /* The device the renderer was built on, shared through GstContext */
+  GstVfMetalDevice *device;
 };
 
 GST_ELEMENT_REGISTER_DECLARE (vfmetalconvertscale);

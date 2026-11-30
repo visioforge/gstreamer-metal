@@ -102,21 +102,25 @@ fragment float4 videosinkFragmentI420(
 @property (nonatomic, weak) MetalVideoSinkRenderer *renderer;
 @end
 
-@implementation VfMetalView
+@implementation VfMetalView {
+    id<MTLDevice> _device;
+}
 
 - (CALayer *)makeBackingLayer
 {
     CAMetalLayer *layer = [CAMetalLayer layer];
-    layer.device = [VfMetalDevice sharedDevice].device;
+    layer.device = _device;
     layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
     layer.framebufferOnly = YES;
     return layer;
 }
 
-- (instancetype)initWithFrame:(NSRect)frame
+- (instancetype)initWithFrame:(NSRect)frame device:(id<MTLDevice>)device
 {
     self = [super initWithFrame:frame];
     if (self) {
+        /* Set before wantsLayer, which is what calls makeBackingLayer */
+        _device = device;
         self.wantsLayer = YES;
         self.layerContentsRedrawPolicy =
             NSViewLayerContentsRedrawDuringViewResize;
@@ -166,6 +170,7 @@ vf_metal_destroy_window (NSWindow *window, VfMetalView *view)
 /* ============================================================= */
 
 @implementation MetalVideoSinkRenderer {
+    id<MTLDevice> _device;
     id<MTLCommandQueue> _commandQueue;
     id<MTLLibrary> _library;
 
@@ -241,18 +246,14 @@ vf_metal_destroy_window (NSWindow *window, VfMetalView *view)
     NSUInteger _windowEpoch;
 }
 
-- (instancetype)init
+- (instancetype)initWithDevice:(id<MTLDevice>)device
 {
     self = [super init];
     if (!self) return nil;
 
-    VfMetalDevice *metalDevice = [VfMetalDevice sharedDevice];
-    if (!metalDevice) {
-        GST_ERROR ("MetalVideoSinkRenderer: No Metal device available");
-        return nil;
-    }
+    _device = device;
 
-    _commandQueue = [metalDevice.device newCommandQueue];
+    _commandQueue = [device newCommandQueue];
     if (!_commandQueue) {
         GST_ERROR ("MetalVideoSinkRenderer: Failed to create command queue");
         return nil;
@@ -263,7 +264,9 @@ vf_metal_destroy_window (NSWindow *window, VfMetalView *view)
         stringByAppendingString:kVideoSinkShaderSource];
 
     NSError *error = nil;
-    _library = [metalDevice compileShaderSource:fullSource error:&error];
+    _library = [device newLibraryWithSource:fullSource
+                                    options:nil
+                                      error:&error];
     if (!_library) {
         GST_ERROR ("MetalVideoSinkRenderer: Failed to compile shaders: %s",
                    error.localizedDescription.UTF8String);
@@ -271,7 +274,7 @@ vf_metal_destroy_window (NSWindow *window, VfMetalView *view)
     }
 
     _textureCache = [[VfMetalTextureCache alloc]
-        initWithDevice:metalDevice.device];
+        initWithDevice:device];
 
     _renderLock = [[NSLock alloc] init];
     _forceAspectRatio = YES;
@@ -289,7 +292,7 @@ vf_metal_destroy_window (NSWindow *window, VfMetalView *view)
 
 - (id<MTLRenderPipelineState>)createPipelineWithFragmentFunction:(NSString *)fragName
 {
-    id<MTLDevice> device = [VfMetalDevice sharedDevice].device;
+    id<MTLDevice> device = _device;
 
     MTLRenderPipelineDescriptor *desc =
         [[MTLRenderPipelineDescriptor alloc] init];
@@ -481,7 +484,8 @@ vf_metal_destroy_window (NSWindow *window, VfMetalView *view)
         if (handle != 0) {
             /* External mode: embed in provided NSView */
             NSView *parentView = (__bridge NSView *)(void *)handle;
-            view = [[VfMetalView alloc] initWithFrame:parentView.bounds];
+            view = [[VfMetalView alloc] initWithFrame:parentView.bounds
+                                         device:strongSelf->_device];
             view.renderer = strongSelf;
             view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
             [parentView addSubview:view];
@@ -502,7 +506,8 @@ vf_metal_destroy_window (NSWindow *window, VfMetalView *view)
             window.releasedWhenClosed = NO;
 
             view = [[VfMetalView alloc]
-                initWithFrame:window.contentView.bounds];
+                initWithFrame:window.contentView.bounds
+                       device:strongSelf->_device];
             view.renderer = strongSelf;
             view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
             [window.contentView addSubview:view];

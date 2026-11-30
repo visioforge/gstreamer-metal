@@ -351,8 +351,7 @@ gst_vf_metal_video_filter_dispatch_properties_changed (GObject * object,
   int lut_size = 0;
   if (reload && renderer && !clear) {
     @autoreleasepool {
-      lut = [MetalVideoFilterRenderer lutTextureFromFile:lut_file
-                                                    size:&lut_size];
+      lut = [renderer lutTextureFromFile:lut_file size:&lut_size];
     }
     if (!lut)
       GST_WARNING_OBJECT (self, "Failed to load LUT: %s", lut_file);
@@ -451,6 +450,106 @@ gst_vf_metal_video_filter_get_property (GObject * object, guint prop_id,
   GST_OBJECT_UNLOCK (self);
 }
 
+/* --- Metal device --- */
+
+/* Loads a lut-file written before the renderer existed, the way a write
+ * does: a reload started meanwhile wins. */
+static void
+gst_vf_metal_video_filter_load_lut (GstVfMetalVideoFilter * self)
+{
+  MetalVideoFilterRenderer *renderer =
+      (__bridge MetalVideoFilterRenderer *)self->renderer;
+
+  GST_OBJECT_LOCK (self);
+  gchar *lut_file = NULL;
+  guint lut_load = 0;
+  if (!self->lut_loaded && self->lut_file && *self->lut_file != '\0') {
+    lut_file = g_strdup (self->lut_file);
+    lut_load = ++self->lut_load;
+  }
+  GST_OBJECT_UNLOCK (self);
+
+  if (!lut_file)
+    return;
+
+  id<MTLTexture> lut = nil;
+  int lut_size = 0;
+  @autoreleasepool {
+    lut = [renderer lutTextureFromFile:lut_file size:&lut_size];
+  }
+  if (!lut)
+    GST_WARNING_OBJECT (self, "Failed to load LUT: %s", lut_file);
+
+  GST_OBJECT_LOCK (self);
+  if (lut_load == self->lut_load) {
+    self->lut_loaded = lut != nil;
+    if (lut) {
+      [renderer stageLUT:lut size:lut_size];
+      self->lut_active = TRUE;
+    }
+  }
+  GST_OBJECT_UNLOCK (self);
+  g_free (lut_file);
+
+  gst_vf_metal_video_filter_update_passthrough (self);
+}
+
+/* Takes the device shared through GstContext and builds the renderer on it,
+ * once: both are kept until finalize. */
+static gboolean
+gst_vf_metal_video_filter_open (GstVfMetalVideoFilter * self)
+{
+  if (!gst_vf_metal_ensure_device (GST_ELEMENT (self), &self->device)) {
+    GST_ELEMENT_ERROR (self, RESOURCE, NOT_FOUND,
+        ("No Metal device available"), (NULL));
+    return FALSE;
+  }
+
+  if (self->renderer)
+    return TRUE;
+
+  @autoreleasepool {
+    MetalVideoFilterRenderer *renderer = [[MetalVideoFilterRenderer alloc]
+        initWithDevice:gst_vf_metal_device_get_handle (self->device)];
+    if (!renderer) {
+      GST_ELEMENT_ERROR (self, RESOURCE, FAILED,
+          ("Failed to create Metal renderer"), (NULL));
+      return FALSE;
+    }
+    self->renderer = (__bridge_retained void *)renderer;
+  }
+
+  gst_vf_metal_video_filter_load_lut (self);
+
+  return TRUE;
+}
+
+static void
+gst_vf_metal_video_filter_set_context (GstElement * element,
+    GstContext * context)
+{
+  GstVfMetalVideoFilter *self = GST_VF_METAL_VIDEO_FILTER (element);
+
+  gst_vf_metal_handle_set_context (element, context, &self->device);
+
+  GST_ELEMENT_CLASS (parent_class)->set_context (element, context);
+}
+
+static gboolean
+gst_vf_metal_video_filter_query (GstBaseTransform * trans,
+    GstPadDirection direction, GstQuery * query)
+{
+  GstVfMetalVideoFilter *self = GST_VF_METAL_VIDEO_FILTER (trans);
+
+  if (GST_QUERY_TYPE (query) == GST_QUERY_CONTEXT &&
+      gst_vf_metal_handle_context_query (GST_ELEMENT (trans), query,
+          self->device))
+    return TRUE;
+
+  return GST_BASE_TRANSFORM_CLASS (parent_class)->query (trans, direction,
+      query);
+}
+
 /* --- State change --- */
 
 static GstStateChangeReturn
@@ -459,6 +558,10 @@ gst_vf_metal_video_filter_change_state (GstElement * element,
 {
   GstVfMetalVideoFilter *self = GST_VF_METAL_VIDEO_FILTER (element);
   GstStateChangeReturn ret;
+
+  if (transition == GST_STATE_CHANGE_NULL_TO_READY &&
+      !gst_vf_metal_video_filter_open (self))
+    return GST_STATE_CHANGE_FAILURE;
 
   ret = GST_ELEMENT_CLASS (parent_class)->change_state (element, transition);
 
@@ -503,6 +606,8 @@ gst_vf_metal_video_filter_finalize (GObject * object)
   self->pending_lut_file = NULL;
   g_mutex_clear (&self->passthrough_lock);
 
+  gst_clear_object (&self->device);
+
   G_OBJECT_CLASS (parent_class)->finalize (object);
 }
 
@@ -524,6 +629,10 @@ gst_vf_metal_video_filter_class_init (GstVfMetalVideoFilterClass * klass)
 
   gstelement_class->change_state =
       GST_DEBUG_FUNCPTR (gst_vf_metal_video_filter_change_state);
+  gstelement_class->set_context =
+      GST_DEBUG_FUNCPTR (gst_vf_metal_video_filter_set_context);
+  basetransform_class->query =
+      GST_DEBUG_FUNCPTR (gst_vf_metal_video_filter_query);
 
   basetransform_class->before_transform =
       GST_DEBUG_FUNCPTR (gst_vf_metal_video_filter_before_transform);
@@ -690,16 +799,6 @@ gst_vf_metal_video_filter_init (GstVfMetalVideoFilter * self)
   self->frame_count = 0;
   g_mutex_init (&self->passthrough_lock);
 
-  @autoreleasepool {
-    MetalVideoFilterRenderer *renderer =
-        [[MetalVideoFilterRenderer alloc] init];
-    if (renderer) {
-      self->renderer = (__bridge_retained void *)renderer;
-    } else {
-      GST_ERROR_OBJECT (self,
-          "Failed to create Metal renderer — no Metal device");
-    }
-  }
 
   /* Start in passthrough mode (all defaults) */
   gst_base_transform_set_passthrough (GST_BASE_TRANSFORM (self), TRUE);

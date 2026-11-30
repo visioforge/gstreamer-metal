@@ -321,6 +321,62 @@ gst_vf_metal_deinterlace_get_property (GObject * object, guint prop_id,
   GST_OBJECT_UNLOCK (self);
 }
 
+/* --- Metal device --- */
+
+/* Takes the device shared through GstContext and builds the renderer on it,
+ * once: both are kept until finalize. */
+static gboolean
+gst_vf_metal_deinterlace_open (GstVfMetalDeinterlace * self)
+{
+  if (!gst_vf_metal_ensure_device (GST_ELEMENT (self), &self->device)) {
+    GST_ELEMENT_ERROR (self, RESOURCE, NOT_FOUND,
+        ("No Metal device available"), (NULL));
+    return FALSE;
+  }
+
+  if (self->renderer)
+    return TRUE;
+
+  @autoreleasepool {
+    MetalDeinterlaceRenderer *renderer = [[MetalDeinterlaceRenderer alloc]
+        initWithDevice:gst_vf_metal_device_get_handle (self->device)];
+    if (!renderer) {
+      GST_ELEMENT_ERROR (self, RESOURCE, FAILED,
+          ("Failed to create Metal renderer"), (NULL));
+      return FALSE;
+    }
+    self->renderer = (__bridge_retained void *)renderer;
+  }
+
+  return TRUE;
+}
+
+static void
+gst_vf_metal_deinterlace_set_context (GstElement * element,
+    GstContext * context)
+{
+  GstVfMetalDeinterlace *self = GST_VF_METAL_DEINTERLACE (element);
+
+  gst_vf_metal_handle_set_context (element, context, &self->device);
+
+  GST_ELEMENT_CLASS (parent_class)->set_context (element, context);
+}
+
+static gboolean
+gst_vf_metal_deinterlace_query (GstBaseTransform * trans,
+    GstPadDirection direction, GstQuery * query)
+{
+  GstVfMetalDeinterlace *self = GST_VF_METAL_DEINTERLACE (trans);
+
+  if (GST_QUERY_TYPE (query) == GST_QUERY_CONTEXT &&
+      gst_vf_metal_handle_context_query (GST_ELEMENT (trans), query,
+          self->device))
+    return TRUE;
+
+  return GST_BASE_TRANSFORM_CLASS (parent_class)->query (trans, direction,
+      query);
+}
+
 /* --- State change --- */
 
 static GstStateChangeReturn
@@ -329,6 +385,10 @@ gst_vf_metal_deinterlace_change_state (GstElement * element,
 {
   GstVfMetalDeinterlace *self = GST_VF_METAL_DEINTERLACE (element);
   GstStateChangeReturn ret;
+
+  if (transition == GST_STATE_CHANGE_NULL_TO_READY &&
+      !gst_vf_metal_deinterlace_open (self))
+    return GST_STATE_CHANGE_FAILURE;
 
   ret = GST_ELEMENT_CLASS (parent_class)->change_state (element, transition);
 
@@ -366,6 +426,8 @@ gst_vf_metal_deinterlace_finalize (GObject * object)
     }
   }
 
+  gst_clear_object (&self->device);
+
   G_OBJECT_CLASS (parent_class)->finalize (object);
 }
 
@@ -387,6 +449,10 @@ gst_vf_metal_deinterlace_class_init (GstVfMetalDeinterlaceClass * klass)
 
   gstelement_class->change_state =
       GST_DEBUG_FUNCPTR (gst_vf_metal_deinterlace_change_state);
+  gstelement_class->set_context =
+      GST_DEBUG_FUNCPTR (gst_vf_metal_deinterlace_set_context);
+  basetransform_class->query =
+      GST_DEBUG_FUNCPTR (gst_vf_metal_deinterlace_query);
 
   basetransform_class->transform_caps =
       GST_DEBUG_FUNCPTR (gst_vf_metal_deinterlace_transform_caps);
@@ -437,14 +503,4 @@ gst_vf_metal_deinterlace_init (GstVfMetalDeinterlace * self)
   self->pending_method = self->method;
   self->pending_field_layout = self->field_layout;
   self->pending_motion_threshold = self->motion_threshold;
-
-  @autoreleasepool {
-    MetalDeinterlaceRenderer *renderer =
-        [[MetalDeinterlaceRenderer alloc] init];
-    if (renderer) {
-      self->renderer = (__bridge_retained void *)renderer;
-    } else {
-      GST_ERROR_OBJECT (self, "Failed to create Metal renderer");
-    }
-  }
 }
