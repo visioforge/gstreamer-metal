@@ -38,8 +38,15 @@ metal: Add a Metal library and upload/download elements
   alignment).
 - Formats for now: BGRA, RGBA, NV12, I420.
 - `metalupload` / `metaldownload`: system memory to Metal memory and back. `metalupload` proposes
-  its IOSurface pool upstream; when upstream writes into it, the buffer is passed on as is
-  (zero-copy). Otherwise one frame copy into the IOSurface. `metaldownload` maps the IOSurface.
+  its IOSurface pool upstream only when the IOSurface layout equals the default `GstVideoInfo`
+  layout for the caps (IOSurface rows are 128-byte aligned, so e.g. 1280 or 1920 wide frames
+  qualify, 320 does not): a producer that ignores `GstVideoMeta` still writes correct frames.
+  When upstream writes into it, the buffer is passed on as is (zero-copy). Otherwise one frame
+  copy into the IOSurface. `metaldownload` maps the IOSurface.
+- Texture storage is Shared. Managed (Intel Macs with a discrete GPU) is compiled only for a
+  deployment target below macOS 27, where it is not deprecated; macOS 27 runs only on Apple
+  Silicon. Checked: target 14.0 compiles the Managed branch, target 27.0 does not, 0 warnings
+  for both.
 
 ## Tests (run on an Apple M4 Pro, macOS, Xcode SDK of macOS 27, upstream main build)
 
@@ -47,11 +54,13 @@ metal: Add a Metal library and upload/download elements
   (322x242: planes are planes of one IOSurface, texture is on that plane, stride*height = size),
   CPU write seen by the texture, GPU clear seen by a CPU map (map waits for the command buffer).
 - `elements/metalupload`: `metalupload ! metaldownload` is bit-exact against the plain pipeline
-  (4 formats), zero-copy upload (same buffer in and out), one device for the whole pipeline
-  (one `have-context` message).
+  (4 formats), zero-copy upload at NV12 1280x720 (same buffer in and out), no pool offered at
+  BGRA 322x242 (padded rows: upstream writes its own memory, the upload copies), one device for
+  the whole pipeline (one `have-context` message).
 - Both skip themselves on a machine without Metal (the plugin registers nothing there).
 - Each test was proven to fail when the code it guards is broken: no wait in map, no zero-copy
-  forwarding, no context query, wrong stride, wrong caps direction.
+  forwarding, no context query, wrong stride, wrong caps direction, pool offered without the
+  layout check.
 - `gst-launch-1.0 videotestsrc num-buffers=30 pattern=ball ! video/x-raw,format=X,width=1918,height=1078 ! metalupload ! "video/x-raw(memory:MetalMemory)" ! metaldownload ! ... ! filesink`
   is byte-identical to the same pipeline without the two elements for BGRA, RGBA, NV12, I420.
 - Builds with 0 warnings; `-Dgst-plugins-bad:metal=disabled` builds too. `gst-indent` run on
@@ -68,13 +77,7 @@ metal: Add a Metal library and upload/download elements
 
 ## Open points to decide before submitting
 
-- `MTLStorageModeManaged` is deprecated in the macOS 27 SDK but still needed for Intel Macs with
-  a discrete GPU; the patch silences the deprecation around that one line. Only tested on Apple
-  Silicon; the Intel path and the iOS build are untested.
-- `metalupload` proposes its IOSurface pool to system-memory upstream. An upstream element that
-  takes a proposed pool but ignores `GstVideoMeta` would write default strides into a buffer
-  with Metal strides. Decide: keep (as most hardware upload elements do), or only propose the
-  pool when the strides match.
+- Only tested on Apple Silicon; the Intel (Managed storage) path and the iOS build are untested.
 - No GObject introspection (`.gir`) for the library yet, as with d3d12 at the start.
 - `docs/plugins/gst_plugins_cache.json` not updated: upstream's docs job runs on Linux, where the
   plugin is not built.

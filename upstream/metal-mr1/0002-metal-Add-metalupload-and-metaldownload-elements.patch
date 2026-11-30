@@ -1,17 +1,17 @@
-From 5ed3ed532483b3cbfb20a00c84436885a8c8800a Mon Sep 17 00:00:00 2001
+From c2f895366ea68d34961adb2a9ec46e9fb4c7c550 Mon Sep 17 00:00:00 2001
 From: Roman Miniailov <miniailovr@gmail.com>
-Date: Mon, 30 Nov 2026 15:42:02 +0100
+Date: Mon, 30 Nov 2026 16:09:29 +0100
 Subject: [PATCH 2/2] metal: Add metalupload and metaldownload elements
 
 ---
  subprojects/gst-plugins-bad/sys/meson.build   |   1 +
- .../sys/metal/gstmetalmemorycopy.c            | 537 ++++++++++++++++++
+ .../sys/metal/gstmetalmemorycopy.c            | 567 ++++++++++++++++++
  .../sys/metal/gstmetalmemorycopy.h            |  69 +++
  .../gst-plugins-bad/sys/metal/meson.build     |  34 ++
  .../gst-plugins-bad/sys/metal/plugin.c        |  59 ++
- .../tests/check/elements/metalupload.c        | 267 +++++++++
+ .../tests/check/elements/metalupload.c        | 302 ++++++++++
  .../gst-plugins-bad/tests/check/meson.build   |   1 +
- 7 files changed, 968 insertions(+)
+ 7 files changed, 1033 insertions(+)
  create mode 100644 subprojects/gst-plugins-bad/sys/metal/gstmetalmemorycopy.c
  create mode 100644 subprojects/gst-plugins-bad/sys/metal/gstmetalmemorycopy.h
  create mode 100644 subprojects/gst-plugins-bad/sys/metal/meson.build
@@ -32,10 +32,10 @@ index 65f8d0b..6f70172 100644
  subdir('opensles')
 diff --git a/subprojects/gst-plugins-bad/sys/metal/gstmetalmemorycopy.c b/subprojects/gst-plugins-bad/sys/metal/gstmetalmemorycopy.c
 new file mode 100644
-index 0000000..e0d8740
+index 0000000..fc0a50b
 --- /dev/null
 +++ b/subprojects/gst-plugins-bad/sys/metal/gstmetalmemorycopy.c
-@@ -0,0 +1,537 @@
+@@ -0,0 +1,567 @@
 +/* GStreamer
 + * Copyright (C) 2026 Roman Miniailov <miniailovr@gmail.com>
 + *
@@ -257,6 +257,34 @@ index 0000000..e0d8740
 +}
 +
 +static gboolean
++has_default_layout (GstMetalMemoryCopy * self, GstCaps * caps)
++{
++  GstVideoInfo info, layout;
++  GstBuffer *buffer;
++  gboolean ret = TRUE;
++
++  if (!gst_video_info_from_caps (&info, caps))
++    return FALSE;
++
++  buffer = gst_metal_allocator_alloc_buffer (self->device, &info, &layout);
++  if (!buffer)
++    return FALSE;
++  gst_buffer_unref (buffer);
++
++  for (guint i = 0; i < GST_VIDEO_INFO_N_PLANES (&info); i++) {
++    GST_DEBUG_OBJECT (self, "Plane %u: stride %d, offset %" G_GSIZE_FORMAT
++        ", default stride %d, offset %" G_GSIZE_FORMAT, i, layout.stride[i],
++        layout.offset[i], info.stride[i], info.offset[i]);
++
++    if (layout.stride[i] != info.stride[i] ||
++        layout.offset[i] != info.offset[i])
++      ret = FALSE;
++  }
++
++  return ret;
++}
++
++static gboolean
 +gst_metal_memory_copy_propose_allocation (GstBaseTransform * trans,
 +    GstQuery * decide_query, GstQuery * query)
 +{
@@ -277,11 +305,13 @@ index 0000000..e0d8740
 +  if (!caps)
 +    return FALSE;
 +
-+  if (gst_query_get_n_allocation_pools (query) == 0) {
-+    /* An upload proposes IOSurface backed buffers even for system memory:
-+     * upstream then writes straight into the textures and nothing is
-+     * copied. */
-+    pool = new_pool (self, caps, klass->upload || has_metal_feature (caps));
++  /* For system memory, IOSurface backed buffers let upstream write straight
++   * into the textures. They are only offered when their layout is the
++   * default one: a producer may ignore GstVideoMeta. */
++  if (gst_query_get_n_allocation_pools (query) == 0 &&
++      (has_metal_feature (caps) || (klass->upload &&
++              has_default_layout (self, caps)))) {
++    pool = new_pool (self, caps, TRUE);
 +    if (!pool)
 +      return FALSE;
 +
@@ -755,10 +785,10 @@ index 0000000..33a2356
 +    plugin_init, VERSION, "LGPL", GST_PACKAGE_NAME, GST_PACKAGE_ORIGIN)
 diff --git a/subprojects/gst-plugins-bad/tests/check/elements/metalupload.c b/subprojects/gst-plugins-bad/tests/check/elements/metalupload.c
 new file mode 100644
-index 0000000..fe46312
+index 0000000..6af392b
 --- /dev/null
 +++ b/subprojects/gst-plugins-bad/tests/check/elements/metalupload.c
-@@ -0,0 +1,267 @@
+@@ -0,0 +1,302 @@
 +/* GStreamer
 + * Copyright (C) 2026 Roman Miniailov <miniailovr@gmail.com>
 + *
@@ -881,35 +911,43 @@ index 0000000..fe46312
 +
 +GST_END_TEST;
 +
++typedef struct
++{
++  GstBuffer *buffer;
++  gboolean metal;
++} Seen;
++
 +static GstPadProbeReturn
 +record_buffer (GstPad * pad, GstPadProbeInfo * info, gpointer user_data)
 +{
-+  GstBuffer **last = user_data;
++  Seen *seen = user_data;
 +
-+  *last = GST_PAD_PROBE_INFO_BUFFER (info);
++  seen->buffer = GST_PAD_PROBE_INFO_BUFFER (info);
++  seen->metal = gst_is_metal_memory (gst_buffer_peek_memory (seen->buffer, 0));
 +
 +  return GST_PAD_PROBE_OK;
 +}
 +
-+/* A source that takes the proposed pool writes into the textures, and the
-+ * upload passes its buffers on */
-+GST_START_TEST (test_upload_zero_copy)
++/* Records the last buffer entering and leaving metalupload */
++static void
++run_upload (const gchar * caps, Seen * in, Seen * out)
 +{
 +  GstElement *pipeline, *upload;
 +  GstPad *sinkpad, *srcpad;
-+  GstBuffer *in = NULL, *out = NULL;
++  gchar *description;
 +  GstBus *bus;
 +  GstMessage *msg;
 +
-+  pipeline = gst_parse_launch ("videotestsrc num-buffers=3 ! "
-+      "video/x-raw,format=NV12,width=320,height=240 ! "
-+      "metalupload name=upload ! fakesink", NULL);
++  description = g_strdup_printf ("videotestsrc num-buffers=3 ! %s ! "
++      "metalupload name=upload ! fakesink", caps);
++  pipeline = gst_parse_launch (description, NULL);
++  g_free (description);
 +  upload = gst_bin_get_by_name (GST_BIN (pipeline), "upload");
 +  sinkpad = gst_element_get_static_pad (upload, "sink");
 +  srcpad = gst_element_get_static_pad (upload, "src");
-+  gst_pad_add_probe (sinkpad, GST_PAD_PROBE_TYPE_BUFFER, record_buffer, &in,
++  gst_pad_add_probe (sinkpad, GST_PAD_PROBE_TYPE_BUFFER, record_buffer, in,
 +      NULL);
-+  gst_pad_add_probe (srcpad, GST_PAD_PROBE_TYPE_BUFFER, record_buffer, &out,
++  gst_pad_add_probe (srcpad, GST_PAD_PROBE_TYPE_BUFFER, record_buffer, out,
 +      NULL);
 +
 +  gst_element_set_state (pipeline, GST_STATE_PLAYING);
@@ -919,16 +957,42 @@ index 0000000..fe46312
 +  fail_unless_equals_int (GST_MESSAGE_TYPE (msg), GST_MESSAGE_EOS);
 +  gst_message_unref (msg);
 +
-+  fail_unless (in != NULL);
-+  fail_unless (in == out);
-+  fail_unless (gst_is_metal_memory (gst_buffer_peek_memory (out, 0)));
-+
 +  gst_element_set_state (pipeline, GST_STATE_NULL);
 +  gst_object_unref (bus);
 +  gst_object_unref (srcpad);
 +  gst_object_unref (sinkpad);
 +  gst_object_unref (upload);
 +  gst_object_unref (pipeline);
++
++  fail_unless (in->buffer != NULL);
++  fail_unless (out->metal);
++}
++
++/* A source that takes the proposed pool writes into the textures, and the
++ * upload passes its buffers on */
++GST_START_TEST (test_upload_zero_copy)
++{
++  Seen in = { NULL, }, out = { NULL, };
++
++  /* Rows of 1280 bytes need no padding */
++  run_upload ("video/x-raw,format=NV12,width=1280,height=720", &in, &out);
++
++  fail_unless (in.metal);
++  fail_unless (in.buffer == out.buffer);
++}
++
++GST_END_TEST;
++
++/* At 322 pixels Metal pads the rows: no pool is offered, as upstream may
++ * ignore GstVideoMeta, and the upload copies */
++GST_START_TEST (test_upload_no_pool_for_padded_rows)
++{
++  Seen in = { NULL, }, out = { NULL, };
++
++  run_upload ("video/x-raw,format=BGRA,width=322,height=242", &in, &out);
++
++  fail_if (in.metal);
++  fail_if (in.buffer == out.buffer);
 +}
 +
 +GST_END_TEST;
@@ -1020,6 +1084,7 @@ index 0000000..fe46312
 +
 +  tcase_add_test (tc_basic, test_upload_download);
 +  tcase_add_test (tc_basic, test_upload_zero_copy);
++  tcase_add_test (tc_basic, test_upload_no_pool_for_padded_rows);
 +  tcase_add_test (tc_basic, test_device_context);
 +
 +  return s;
