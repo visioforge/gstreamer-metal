@@ -184,6 +184,48 @@ two_pads (void)
   gst_harness_teardown (red);
 }
 
+/* A pad requested after the output is negotiated takes an input of another
+ * size and format: the pipeline adds it to a running compositor
+ * (MediaFrameworkDotnet#6955). */
+static void
+late_pad (void)
+{
+  GstHarness *h = gst_harness_new_with_padnames ("vfmetalcompositor",
+      "sink_%u", "src");
+  gst_harness_set_src_caps_str (h,
+      "video/x-raw,format=BGRA,width=16,height=16,framerate=30/1");
+  gst_harness_set_sink_caps_str (h,
+      "video/x-raw,format=BGRA,width=64,height=64,framerate=30/1");
+  GstBuffer *out = push_red (h);
+  gst_clear_buffer (&out);
+
+  GstPad *late = gst_element_request_pad_simple (h->element, "sink_%u");
+  const char *inputs[] = {
+    "video/x-raw,format=BGRA,width=40,height=24,framerate=25/1",
+    "video/x-raw,format=RGBA,width=64,height=64,framerate=30/1",
+    "video/x-raw,format=NV12,width=32,height=18,framerate=30/1",
+  };
+  for (guint i = 0; i < G_N_ELEMENTS (inputs); i++) {
+    GstCaps *caps = gst_caps_from_string (inputs[i]);
+    gboolean ok = gst_pad_query_accept_caps (late, caps);
+    printf ("  %s  late pad accepts %s\n", ok ? "PASS" : "FAIL", inputs[i]);
+    if (!ok)
+      failures++;
+    gst_caps_unref (caps);
+  }
+
+  GstCaps *bad = gst_caps_from_string ("audio/x-raw,format=S16LE,rate=48000,channels=2");
+  gboolean refused = !gst_pad_query_accept_caps (late, bad);
+  printf ("  %s  late pad refuses audio\n", refused ? "PASS" : "FAIL");
+  if (!refused)
+    failures++;
+  gst_caps_unref (bad);
+
+  gst_element_release_request_pad (h->element, late);
+  gst_object_unref (late);
+  gst_harness_teardown (h);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -267,5 +309,6 @@ main (int argc, char **argv)
   gst_harness_teardown (h);
 
   two_pads ();
+  late_pad ();
   return failures == 0 ? 0 : 1;
 }

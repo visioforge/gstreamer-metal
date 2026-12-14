@@ -790,6 +790,22 @@ _sink_query (GstAggregator * agg, GstAggregatorPad * bpad, GstQuery * query)
       gst_caps_unref (sinkcaps);
       return TRUE;
     }
+    case GST_QUERY_ACCEPT_CAPS:{
+      /* Every input is scaled into its pad rectangle and converted while it is
+       * sampled, so any size, rate and template format is accepted - also once
+       * the output is negotiated. GstVideoAggregator's default pins a plain pad
+       * to the output's size and format by then, which refused an input linked
+       * to a running compositor: not-negotiated, and the output stalled waiting
+       * for it (MediaFrameworkDotnet#6955). */
+      GstCaps *caps, *templ;
+
+      gst_query_parse_accept_caps (query, &caps);
+      templ = gst_pad_get_pad_template_caps (GST_PAD (bpad));
+      gst_query_set_accept_caps_result (query,
+          gst_caps_can_intersect (caps, templ));
+      gst_caps_unref (templ);
+      return TRUE;
+    }
     case GST_QUERY_ALLOCATION:{
       GstCaps *caps;
       GstVideoInfo info;
