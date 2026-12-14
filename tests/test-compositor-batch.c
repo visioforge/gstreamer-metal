@@ -214,12 +214,22 @@ late_pad (void)
     gst_caps_unref (caps);
   }
 
-  GstCaps *bad = gst_caps_from_string ("audio/x-raw,format=S16LE,rate=48000,channels=2");
-  gboolean refused = !gst_pad_query_accept_caps (late, bad);
-  printf ("  %s  late pad refuses audio\n", refused ? "PASS" : "FAIL");
-  if (!refused)
-    failures++;
-  gst_caps_unref (bad);
+  /* Still refused: what the compositor cannot draw - a format outside the
+   * sink template, frames in GL memory, audio. */
+  const char *refused_inputs[] = {
+    "video/x-raw,format=YUY2,width=32,height=18,framerate=30/1",
+    "video/x-raw(memory:GLMemory),format=BGRA,width=32,height=18,framerate=30/1",
+    "audio/x-raw,format=S16LE,rate=48000,channels=2",
+  };
+  for (guint i = 0; i < G_N_ELEMENTS (refused_inputs); i++) {
+    GstCaps *caps = gst_caps_from_string (refused_inputs[i]);
+    gboolean refused = !gst_pad_query_accept_caps (late, caps);
+    printf ("  %s  late pad refuses %s\n", refused ? "PASS" : "FAIL",
+        refused_inputs[i]);
+    if (!refused)
+      failures++;
+    gst_caps_unref (caps);
+  }
 
   gst_element_release_request_pad (h->element, late);
   gst_object_unref (late);
