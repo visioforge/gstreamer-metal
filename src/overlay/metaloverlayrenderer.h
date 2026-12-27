@@ -38,6 +38,9 @@ typedef struct {
 
 - (instancetype)initWithDevice:(id<MTLDevice>)device;
 
+/* The element that owns the renderer, asked whether its pipeline is live. */
+@property (nonatomic, assign) GstElement *element;
+
 - (BOOL)configureWithInputInfo:(GstVideoInfo *)inInfo
                     outputInfo:(GstVideoInfo *)outInfo;
 
@@ -47,6 +50,9 @@ typedef struct {
 - (BOOL)processFrame:(GstVideoFrame *)inFrame
               output:(GstVideoFrame *)outFrame
               params:(const OverlayParams *)params;
+
+/* A frame went out past the renderer: its picture is not the last any more. */
+- (void)forgetPicture;
 
 - (void)cleanup;
 

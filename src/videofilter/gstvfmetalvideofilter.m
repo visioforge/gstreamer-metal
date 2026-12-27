@@ -183,6 +183,9 @@ gst_vf_metal_video_filter_before_transform (GstBaseTransform * trans,
   if (!self->renderer)
     return;
 
+  if (gst_base_transform_is_passthrough (trans))
+    [(__bridge MetalVideoFilterRenderer *)self->renderer forgetPicture];
+
   GST_OBJECT_LOCK (self);
   [(__bridge MetalVideoFilterRenderer *)self->renderer applyStagedLUT];
   GST_OBJECT_UNLOCK (self);
@@ -516,6 +519,7 @@ gst_vf_metal_video_filter_open (GstVfMetalVideoFilter * self)
           ("Failed to create Metal renderer"), (NULL));
       return FALSE;
     }
+    renderer.element = GST_ELEMENT (self);
     self->renderer = (__bridge_retained void *)renderer;
   }
 

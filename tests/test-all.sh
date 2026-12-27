@@ -83,6 +83,15 @@ else
     TOTAL_PASS=$((TOTAL_PASS + 1))
 fi
 
+# Run background tests
+"${SCRIPT_DIR}/test-background.sh"
+RESULT=$?
+if [ ${RESULT} -ne 0 ]; then
+    TOTAL_FAIL=$((TOTAL_FAIL + 1))
+else
+    TOTAL_PASS=$((TOTAL_PASS + 1))
+fi
+
 # Run multi-element pipeline tests
 "${SCRIPT_DIR}/test-multi-element.sh"
 RESULT=$?

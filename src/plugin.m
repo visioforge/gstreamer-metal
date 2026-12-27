@@ -23,6 +23,7 @@
 #define PACKAGE "gst-vf-metal"
 #endif
 
+#import "common/vfmetalbackground.h"
 #include "compositor/gstvfmetalcompositor.h"
 #ifndef DISABLE_VIDEOSINK
 #include "videosink/gstvfmetalvideosink.h"
@@ -37,6 +38,8 @@ static gboolean
 plugin_init (GstPlugin * plugin)
 {
   gboolean ret = TRUE;
+
+  vf_metal_background_init ();
 
   ret &= GST_ELEMENT_REGISTER (vfmetalcompositor, plugin);
 #ifndef DISABLE_VIDEOSINK

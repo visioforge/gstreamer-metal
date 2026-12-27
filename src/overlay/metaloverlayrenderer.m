@@ -25,6 +25,7 @@
 #import "vfmetaltextureutil.h"
 #import "vfmetalshaders.h"
 #import "vfmetalyuvoutput.h"
+#import "vfmetalbackground.h"
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
 
@@ -67,7 +68,6 @@ typedef struct {
     /* Configuration */
     int _width;
     int _height;
-    GstVideoFormat _inputFormat;
     GstVideoFormat _outputFormat;
     MTLPixelFormat _renderPixelFormat;
 
@@ -109,11 +109,10 @@ typedef struct {
 {
     int w = GST_VIDEO_INFO_WIDTH (inInfo);
     int h = GST_VIDEO_INFO_HEIGHT (inInfo);
-    GstVideoFormat inFmt = GST_VIDEO_INFO_FORMAT (inInfo);
     GstVideoFormat outFmt = GST_VIDEO_INFO_FORMAT (outInfo);
 
     if (_renderTarget && _width == w && _height == h &&
-        _inputFormat == inFmt && _outputFormat == outFmt) {
+        _outputFormat == outFmt) {
         return YES;
     }
 
@@ -126,7 +125,6 @@ typedef struct {
 
     _width = w;
     _height = h;
-    _inputFormat = inFmt;
     _outputFormat = outFmt;
 
     switch (outFmt) {
@@ -278,10 +276,24 @@ typedef struct {
     _overlayHeight = 0;
 }
 
+- (BOOL)repeatPicture:(GstVideoFrame *)outFrame
+{
+    if (!vf_metal_background_may_repeat (_element))
+        return NO;
+
+    [_yuvOutput repeatToFrame:outFrame sourceTexture:_renderTarget
+                        width:_width height:_height];
+    return YES;
+}
+
 - (BOOL)processFrame:(GstVideoFrame *)inFrame
               output:(GstVideoFrame *)outFrame
               params:(const OverlayParams *)params
 {
+    if (vf_metal_background_refused ()) {
+        return [self repeatPicture:outFrame];
+    }
+
     @autoreleasepool {
         [_textureCache resetFrameIndex];
 
@@ -394,13 +406,13 @@ typedef struct {
                                  width:_width height:_height
                               outFrame:outFrame];
 
-        [commandBuffer commit];
-        [commandBuffer waitUntilCompleted];
-
-        if (commandBuffer.status == MTLCommandBufferStatusError) {
-            GST_ERROR ("Metal command buffer failed: %s",
-                       commandBuffer.error.localizedDescription.UTF8String);
-            return NO;
+        switch (vf_metal_commit_and_wait (commandBuffer)) {
+            case VF_METAL_COMMIT_DONE:
+                break;
+            case VF_METAL_COMMIT_REFUSED:
+                return [self repeatPicture:outFrame];
+            case VF_METAL_COMMIT_FAILED:
+                return NO;
         }
 
         /* Read back */
@@ -409,6 +421,11 @@ typedef struct {
 
         return YES;
     }
+}
+
+- (void)forgetPicture
+{
+    _yuvOutput.hasPicture = NO;
 }
 
 - (void)cleanup

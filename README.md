@@ -159,7 +159,7 @@ GST_PLUGIN_PATH=build ./tests/test-overlay.sh
 ## Requirements
 
 - macOS 13.0+ or iOS 14.0+
-- GStreamer 1.20+
+- GStreamer 1.24+
 - CMake 3.20+
 - Metal-capable GPU
 

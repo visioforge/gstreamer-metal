@@ -49,6 +49,9 @@ typedef struct {
 
 - (instancetype)initWithDevice:(id<MTLDevice>)device;
 
+/* The element that owns the renderer, asked whether its pipeline is live. */
+@property (nonatomic, assign) GstElement *element;
+
 /* Configure for new video format; called from set_info */
 - (BOOL)configureWithInputInfo:(GstVideoInfo *)inInfo
                     outputInfo:(GstVideoInfo *)outInfo;
@@ -72,6 +75,9 @@ typedef struct {
 - (void)applyStagedLUT;
 
 /* Lifecycle */
+/* A frame went out past the renderer: its picture is not the last any more. */
+- (void)forgetPicture;
+
 - (void)cleanup;
 
 @end

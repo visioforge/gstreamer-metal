@@ -278,6 +278,9 @@ gst_vf_metal_transform_before_transform (GstBaseTransform * trans,
   if (!filter->negotiated)
     return;
 
+  if (self->renderer && gst_base_transform_is_passthrough (trans))
+    [(__bridge MetalTransformRenderer *)self->renderer forgetPicture];
+
   GST_OBJECT_LOCK (self);
   if (self->method == self->applied_method &&
       self->crop_top == self->applied_crop_top &&
@@ -519,6 +522,7 @@ gst_vf_metal_transform_open (GstVfMetalTransform * self)
           ("Failed to create Metal renderer"), (NULL));
       return FALSE;
     }
+    renderer.element = GST_ELEMENT (self);
     self->renderer = (__bridge_retained void *)renderer;
   }
 

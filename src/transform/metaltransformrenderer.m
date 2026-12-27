@@ -25,6 +25,7 @@
 #import "vfmetaltextureutil.h"
 #import "vfmetalshaders.h"
 #import "vfmetalyuvoutput.h"
+#import "vfmetalbackground.h"
 
 #include <gst/gst.h>
 #include <math.h>
@@ -118,11 +119,8 @@ build_uv_transform (VfMetalTransformMethod method, float *mat, float *offset)
     VfMetalYUVOutput *_yuvOutput;
 
     /* Configuration */
-    int _inWidth;
-    int _inHeight;
     int _outWidth;
     int _outHeight;
-    GstVideoFormat _inputFormat;
     GstVideoFormat _outputFormat;
     MTLPixelFormat _renderPixelFormat;
 
@@ -162,16 +160,14 @@ build_uv_transform (VfMetalTransformMethod method, float *mat, float *offset)
 - (BOOL)configureWithInputInfo:(GstVideoInfo *)inInfo
                     outputInfo:(GstVideoInfo *)outInfo
 {
-    int inW = GST_VIDEO_INFO_WIDTH (inInfo);
-    int inH = GST_VIDEO_INFO_HEIGHT (inInfo);
     int outW = GST_VIDEO_INFO_WIDTH (outInfo);
     int outH = GST_VIDEO_INFO_HEIGHT (outInfo);
-    GstVideoFormat inFmt = GST_VIDEO_INFO_FORMAT (inInfo);
     GstVideoFormat outFmt = GST_VIDEO_INFO_FORMAT (outInfo);
 
-    if (_renderTarget && _inWidth == inW && _inHeight == inH &&
-        _outWidth == outW && _outHeight == outH &&
-        _inputFormat == inFmt && _outputFormat == outFmt) {
+    /* Nothing built here depends on the input: when only the input changes,
+     * the last picture stays. */
+    if (_renderTarget && _outWidth == outW && _outHeight == outH &&
+        _outputFormat == outFmt) {
         return YES;
     }
 
@@ -182,11 +178,8 @@ build_uv_transform (VfMetalTransformMethod method, float *mat, float *offset)
      * above with stale resources. */
     _renderTarget = nil;
 
-    _inWidth = inW;
-    _inHeight = inH;
     _outWidth = outW;
     _outHeight = outH;
-    _inputFormat = inFmt;
     _outputFormat = outFmt;
 
     /* Render pixel format */
@@ -248,10 +241,24 @@ build_uv_transform (VfMetalTransformMethod method, float *mat, float *offset)
     return YES;
 }
 
+- (BOOL)repeatPicture:(GstVideoFrame *)outFrame
+{
+    if (!vf_metal_background_may_repeat (_element))
+        return NO;
+
+    [_yuvOutput repeatToFrame:outFrame sourceTexture:_renderTarget
+                        width:_outWidth height:_outHeight];
+    return YES;
+}
+
 - (BOOL)processFrame:(GstVideoFrame *)inFrame
               output:(GstVideoFrame *)outFrame
               params:(const TransformParams *)params
 {
+    if (vf_metal_background_refused ()) {
+        return [self repeatPicture:outFrame];
+    }
+
     @autoreleasepool {
         [_textureCache resetFrameIndex];
 
@@ -378,13 +385,13 @@ build_uv_transform (VfMetalTransformMethod method, float *mat, float *offset)
                               outFrame:outFrame];
 
         /* Commit and wait */
-        [commandBuffer commit];
-        [commandBuffer waitUntilCompleted];
-
-        if (commandBuffer.status == MTLCommandBufferStatusError) {
-            GST_ERROR ("Metal command buffer failed: %s",
-                       commandBuffer.error.localizedDescription.UTF8String);
-            return NO;
+        switch (vf_metal_commit_and_wait (commandBuffer)) {
+            case VF_METAL_COMMIT_DONE:
+                break;
+            case VF_METAL_COMMIT_REFUSED:
+                return [self repeatPicture:outFrame];
+            case VF_METAL_COMMIT_FAILED:
+                return NO;
         }
 
         /* Read back */
@@ -393,6 +400,11 @@ build_uv_transform (VfMetalTransformMethod method, float *mat, float *offset)
 
         return YES;
     }
+}
+
+- (void)forgetPicture
+{
+    _yuvOutput.hasPicture = NO;
 }
 
 - (void)cleanup

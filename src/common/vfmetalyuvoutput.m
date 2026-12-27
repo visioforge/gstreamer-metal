@@ -23,6 +23,45 @@
 #import "vfmetalshaders.h"
 #import "vfmetaltextureutil.h"
 
+#include <string.h>
+
+void
+vf_metal_fill_black (GstVideoFrame *frame)
+{
+    static const guint8 rgb[4] = { 0, 0, 0, 255 };
+    static const guint8 uyvy[4] = { 128, 16, 128, 16 };
+    static const guint8 yuy2[4] = { 16, 128, 16, 128 };
+    GstVideoFormat format = GST_VIDEO_FRAME_FORMAT (frame);
+    BOOL planar = (format == GST_VIDEO_FORMAT_NV12 ||
+                   format == GST_VIDEO_FORMAT_I420);
+    const guint8 *pattern = (format == GST_VIDEO_FORMAT_UYVY) ? uyvy
+        : (format == GST_VIDEO_FORMAT_YUY2) ? yuy2 : rgb;
+    size_t width = GST_VIDEO_FRAME_WIDTH (frame);
+    size_t height = GST_VIDEO_FRAME_HEIGHT (frame);
+
+    for (guint p = 0; p < GST_VIDEO_FRAME_N_PLANES (frame); p++) {
+        guint8 *row = GST_VIDEO_FRAME_PLANE_DATA (frame, p);
+        size_t rows = p ? (height + 1) / 2 : height;
+        size_t bytes;
+
+        if (!planar)
+            bytes = (pattern == rgb) ? width * 4 : (width + 1) / 2 * 4;
+        else if (p == 0)
+            bytes = width;
+        else
+            bytes = (width + 1) / 2 *
+                (format == GST_VIDEO_FORMAT_NV12 ? 2 : 1);
+
+        for (size_t y = 0; y < rows; y++) {
+            if (planar)
+                memset (row, p ? 128 : 16, bytes);
+            else
+                memset_pattern4 (row, pattern, bytes);
+            row += GST_VIDEO_FRAME_PLANE_STRIDE (frame, p);
+        }
+    }
+}
+
 @implementation VfMetalYUVOutput {
     id<MTLComputePipelineState> _computeNV12;
     id<MTLComputePipelineState> _computeI420;
@@ -173,6 +212,20 @@
                   fromRegion:MTLRegionMake2D(0, 0, width, height)
                  mipmapLevel:0];
     }
+
+    _hasPicture = YES;
+}
+
+- (void)repeatToFrame:(GstVideoFrame *)outFrame
+        sourceTexture:(id<MTLTexture>)rgbaSource
+                width:(NSUInteger)width
+               height:(NSUInteger)height
+{
+    if (_hasPicture)
+        [self readbackToFrame:outFrame sourceTexture:rgbaSource
+                        width:width height:height];
+    else
+        vf_metal_fill_black (outFrame);
 }
 
 - (void)cleanup
@@ -184,6 +237,7 @@
     _computeNV12 = nil;
     _computeI420 = nil;
     _format = GST_VIDEO_FORMAT_UNKNOWN;
+    _hasPicture = NO;
 }
 
 @end
