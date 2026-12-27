@@ -454,6 +454,7 @@ run (const Case * c)
   gpu_works ();
   app ("DidBecomeActive");
   h = start (c);
+  push (h, c, 100);  /* the log line that ends the cycle above */
   gpu_refuses (MTLCommandBufferErrorNotPermitted);
   first = push (h, c, 100);
   CHECK (first == -1, "NotPermitted in the foreground fails (%d)", first);
