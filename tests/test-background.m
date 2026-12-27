@@ -251,6 +251,7 @@ start_beside (const Case * c, GstElement * source, gint64 duration)
   pts = 0;
 
   GstElement *bin = gst_object_ref_sink (gst_bin_new (NULL));
+  gst_object_ref_sink (h->element);     /* floating: the bin would take it */
   gst_bin_add_many (GST_BIN (bin), h->element, source, NULL);
   gst_pad_set_query_function (h->srcpad, input_query);
   input_duration = duration;
