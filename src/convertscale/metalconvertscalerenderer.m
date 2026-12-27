@@ -87,7 +87,6 @@ typedef struct {
     int _inHeight;
     int _outWidth;
     int _outHeight;
-    GstVideoFormat _inputFormat;
     GstVideoFormat _outputFormat;
     VfMetalScaleMethod _method;
     BOOL _addBorders;
@@ -233,20 +232,22 @@ typedef struct {
     int inH = GST_VIDEO_INFO_HEIGHT (inInfo);
     int outW = GST_VIDEO_INFO_WIDTH (outInfo);
     int outH = GST_VIDEO_INFO_HEIGHT (outInfo);
-    GstVideoFormat inFmt = GST_VIDEO_INFO_FORMAT (inInfo);
     GstVideoFormat outFmt = GST_VIDEO_INFO_FORMAT (outInfo);
 
-    /* Same geometry and formats: no resource needs rebuilding. Method and
-     * borders are read per frame, so storing them is enough. */
-    if (_renderTarget && _inWidth == inW && _inHeight == inH &&
-        _outWidth == outW && _outHeight == outH &&
-        _inputFormat == inFmt && _outputFormat == outFmt) {
+    /* Same output: no resource needs rebuilding, and the last picture stays.
+     * The input only moves the viewport; method and borders are read per
+     * frame, so storing them is enough. */
+    if (_renderTarget && _outWidth == outW && _outHeight == outH &&
+        _outputFormat == outFmt) {
+        BOOL moved = _addBorders != addBorders || _inWidth != inW ||
+            _inHeight != inH;
         _method = method;
         _borderColor = borderColor;
-        if (_addBorders != addBorders) {
-            _addBorders = addBorders;
+        _addBorders = addBorders;
+        _inWidth = inW;
+        _inHeight = inH;
+        if (moved)
             [self _computeViewportWithAddBorders:addBorders];
-        }
         return YES;
     }
 
@@ -261,7 +262,6 @@ typedef struct {
     _inHeight = inH;
     _outWidth = outW;
     _outHeight = outH;
-    _inputFormat = inFmt;
     _outputFormat = outFmt;
     _method = method;
     _addBorders = addBorders;

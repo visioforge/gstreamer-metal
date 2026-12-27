@@ -119,11 +119,8 @@ build_uv_transform (VfMetalTransformMethod method, float *mat, float *offset)
     VfMetalYUVOutput *_yuvOutput;
 
     /* Configuration */
-    int _inWidth;
-    int _inHeight;
     int _outWidth;
     int _outHeight;
-    GstVideoFormat _inputFormat;
     GstVideoFormat _outputFormat;
     MTLPixelFormat _renderPixelFormat;
 
@@ -163,16 +160,14 @@ build_uv_transform (VfMetalTransformMethod method, float *mat, float *offset)
 - (BOOL)configureWithInputInfo:(GstVideoInfo *)inInfo
                     outputInfo:(GstVideoInfo *)outInfo
 {
-    int inW = GST_VIDEO_INFO_WIDTH (inInfo);
-    int inH = GST_VIDEO_INFO_HEIGHT (inInfo);
     int outW = GST_VIDEO_INFO_WIDTH (outInfo);
     int outH = GST_VIDEO_INFO_HEIGHT (outInfo);
-    GstVideoFormat inFmt = GST_VIDEO_INFO_FORMAT (inInfo);
     GstVideoFormat outFmt = GST_VIDEO_INFO_FORMAT (outInfo);
 
-    if (_renderTarget && _inWidth == inW && _inHeight == inH &&
-        _outWidth == outW && _outHeight == outH &&
-        _inputFormat == inFmt && _outputFormat == outFmt) {
+    /* Nothing built here depends on the input: when only the input changes,
+     * the last picture stays. */
+    if (_renderTarget && _outWidth == outW && _outHeight == outH &&
+        _outputFormat == outFmt) {
         return YES;
     }
 
@@ -183,11 +178,8 @@ build_uv_transform (VfMetalTransformMethod method, float *mat, float *offset)
      * above with stale resources. */
     _renderTarget = nil;
 
-    _inWidth = inW;
-    _inHeight = inH;
     _outWidth = outW;
     _outHeight = outH;
-    _inputFormat = inFmt;
     _outputFormat = outFmt;
 
     /* Render pixel format */

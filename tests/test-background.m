@@ -157,6 +157,17 @@ typedef struct
 } Case;
 
 static GstClockTime pts;
+static int in_size = 64;
+
+static void
+set_input_size (GstHarness * h, const Case * c, int size)
+{
+  in_size = size;
+  gchar *in = g_strdup_printf ("video/x-raw,format=%s,width=%d,height=%d,"
+      "framerate=30/1%s", c->in_format, size, size, c->extra_caps);
+  gst_harness_set_src_caps_str (h, in);
+  g_free (in);
+}
 
 static GstHarness *
 start (const Case * c)
@@ -172,13 +183,10 @@ start (const Case * c)
   }
   g_strfreev (props);
 
-  gchar *in = g_strdup_printf ("video/x-raw,format=%s,width=64,height=64,"
-      "framerate=30/1%s", c->in_format, c->extra_caps);
   gchar *out = g_strdup_printf ("video/x-raw,format=%s,width=%d,height=%d,"
       "framerate=30/1", c->out_format, c->out_size, c->out_size);
-  gst_harness_set_src_caps_str (h, in);
   gst_harness_set_sink_caps_str (h, out);
-  g_free (in);
+  set_input_size (h, c, 64);
   g_free (out);
   pts = 0;
   return h;
@@ -191,17 +199,17 @@ push (GstHarness * h, const Case * c, guint8 grey)
 {
   GstVideoInfo info;
   gst_video_info_set_format (&info,
-      gst_video_format_from_string (c->in_format), 64, 64);
+      gst_video_format_from_string (c->in_format), in_size, in_size);
   GstBuffer *in = gst_buffer_new_allocate (NULL, info.size, NULL);
   GstVideoFrame f;
   gst_buffer_memset (in, 0, 128, info.size);
   gst_video_frame_map (&f, &info, in, GST_MAP_WRITE);
   if (GST_VIDEO_INFO_IS_YUV (&info)) {
     memset (GST_VIDEO_FRAME_PLANE_DATA (&f, 0), grey,
-        GST_VIDEO_FRAME_PLANE_STRIDE (&f, 0) * 64);
+        GST_VIDEO_FRAME_PLANE_STRIDE (&f, 0) * in_size);
   } else {
     guint8 *p = GST_VIDEO_FRAME_PLANE_DATA (&f, 0);
-    for (int i = 0; i < 64 * 64; i++, p += 4) {
+    for (int i = 0; i < in_size * in_size; i++, p += 4) {
       p[0] = p[1] = p[2] = grey;
       p[3] = 255;
     }
@@ -326,6 +334,25 @@ run (const Case * c)
     live = first;
     gpu_works ();
     app ("DidBecomeActive");
+  }
+
+  /* A source that changes its resolution meanwhile, the output stays */
+  if (g_str_equal (c->element, "vfmetalconvertscale")) {
+    app ("DidEnterBackground");
+    gpu_refuses (MTLCommandBufferErrorNotPermitted);
+    first = push (h, c, 100);
+    set_input_size (h, c, 48);
+    second = push (h, c, 100);
+    CHECK (first == live && second == live,
+        "new input size: the last picture stays (%d %d, was %d)", first, second,
+        live);
+    gpu_works ();
+    app ("DidBecomeActive");
+    first = push (h, c, 100);
+    CHECK (first > black && first < live, "new input size: live again (%d)",
+        first);
+    live = first;
+    set_input_size (h, c, 64);
   }
 
   /* An app that iOS lets use the GPU in the background */

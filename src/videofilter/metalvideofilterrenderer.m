@@ -341,7 +341,6 @@ parse_png_lut (const char *path, id<MTLDevice> device, int *outSize)
     /* Current configuration */
     int _width;
     int _height;
-    GstVideoFormat _inputFormat;
     GstVideoFormat _outputFormat;
     MTLPixelFormat _renderPixelFormat;
 
@@ -415,12 +414,11 @@ parse_png_lut (const char *path, id<MTLDevice> device, int *outSize)
 {
     int width = GST_VIDEO_INFO_WIDTH (inInfo);
     int height = GST_VIDEO_INFO_HEIGHT (inInfo);
-    GstVideoFormat inFmt = GST_VIDEO_INFO_FORMAT (inInfo);
     GstVideoFormat outFmt = GST_VIDEO_INFO_FORMAT (outInfo);
 
     /* Only recreate if config changed */
     if (_renderTarget && _width == width && _height == height &&
-        _inputFormat == inFmt && _outputFormat == outFmt) {
+        _outputFormat == outFmt) {
         return YES;
     }
 
@@ -433,7 +431,6 @@ parse_png_lut (const char *path, id<MTLDevice> device, int *outSize)
 
     _width = width;
     _height = height;
-    _inputFormat = inFmt;
     _outputFormat = outFmt;
 
     /* Determine render target pixel format */

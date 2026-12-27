@@ -68,7 +68,6 @@ typedef struct {
     /* Configuration */
     int _width;
     int _height;
-    GstVideoFormat _inputFormat;
     GstVideoFormat _outputFormat;
     MTLPixelFormat _renderPixelFormat;
 
@@ -110,11 +109,10 @@ typedef struct {
 {
     int w = GST_VIDEO_INFO_WIDTH (inInfo);
     int h = GST_VIDEO_INFO_HEIGHT (inInfo);
-    GstVideoFormat inFmt = GST_VIDEO_INFO_FORMAT (inInfo);
     GstVideoFormat outFmt = GST_VIDEO_INFO_FORMAT (outInfo);
 
     if (_renderTarget && _width == w && _height == h &&
-        _inputFormat == inFmt && _outputFormat == outFmt) {
+        _outputFormat == outFmt) {
         return YES;
     }
 
@@ -127,7 +125,6 @@ typedef struct {
 
     _width = w;
     _height = h;
-    _inputFormat = inFmt;
     _outputFormat = outFmt;
 
     switch (outFmt) {
