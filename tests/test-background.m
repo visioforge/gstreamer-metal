@@ -251,8 +251,15 @@ start_beside (const Case * c, GstElement * source, gint64 duration)
   pts = 0;
 
   GstElement *bin = gst_object_ref_sink (gst_bin_new (NULL));
+  GstPad *in = gst_pad_get_peer (h->srcpad);
+  GstPad *to = gst_pad_get_peer (h->sinkpad);
   gst_object_ref_sink (h->element);     /* floating: the bin would take it */
   gst_bin_add_many (GST_BIN (bin), h->element, source, NULL);
+  /* The bin unlinks what it takes */
+  gst_pad_link (h->srcpad, in);
+  gst_pad_link (to, h->sinkpad);
+  gst_object_unref (in);
+  gst_object_unref (to);
   gst_pad_set_query_function (h->srcpad, input_query);
   input_duration = duration;
   return h;
@@ -269,10 +276,9 @@ stop (GstHarness * h)
 {
   GstElement *bin = GST_ELEMENT (gst_object_get_parent (
       GST_OBJECT (h->element)));
-  gst_bin_remove (GST_BIN (bin), h->element);
-  gst_object_unref (bin);
-  gst_object_unref (bin);
   gst_harness_teardown (h);
+  gst_object_unref (bin);
+  gst_object_unref (bin);
 }
 
 /* Pushes one grey frame. Returns the level of the output, -1 when the element
