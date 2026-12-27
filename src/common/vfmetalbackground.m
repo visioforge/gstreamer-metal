@@ -23,7 +23,6 @@
 #import "vfmetaldevice.h"
 
 #include <stdatomic.h>
-#include <gst/base/gstaggregator.h>
 
 #define GST_CAT_DEFAULT gst_vf_metal_debug
 
@@ -73,27 +72,85 @@ vf_metal_background_refused (void)
     return atomic_load (&app_state) == APP_REFUSED;
 }
 
+typedef struct {
+    gboolean live;
+    gboolean network;
+} Sources;
+
+static gboolean
+look_at_src_pad (GstElement *source, GstPad *pad, gpointer user_data)
+{
+    Sources *sources = user_data;
+    gboolean live = FALSE;
+    GstQuery *query = gst_query_new_latency ();
+
+    if (gst_pad_query (pad, query))
+        gst_query_parse_latency (query, &live, NULL, NULL);
+    gst_query_unref (query);
+    sources->live |= live;
+    return !live;
+}
+
+static gint
+look_at_source (gconstpointer item, gconstpointer user_data)
+{
+    GstElement *element = g_value_get_object (item);
+    Sources *sources = (Sources *) user_data;
+
+    if (GST_OBJECT_FLAG_IS_SET (element, GST_ELEMENT_FLAG_SOURCE)) {
+        gst_element_foreach_src_pad (element, look_at_src_pad, sources);
+        if (GST_IS_URI_HANDLER (element)) {
+            gchar *uri = gst_uri_handler_get_uri (GST_URI_HANDLER (element));
+            if (uri && !gst_uri_has_protocol (uri, "file") &&
+                !gst_uri_has_protocol (uri, "appsrc") &&
+                !gst_uri_has_protocol (uri, "data"))
+                sources->network = TRUE;
+            g_free (uri);
+        }
+    }
+    return sources->live ? 0 : 1;       /* 0 ends the search */
+}
+
+/* FALSE, and so the end of the walk, for an input that has a duration */
+static gboolean
+has_no_duration (GstElement *element, GstPad *pad, gpointer user_data)
+{
+    gint64 duration = -1;
+
+    return !gst_pad_peer_query_duration (pad, GST_FORMAT_TIME, &duration) ||
+        duration <= 0;
+}
+
 BOOL
 vf_metal_background_may_repeat (GstElement *element)
 {
-    gboolean live = FALSE;
+    Sources sources = { FALSE, FALSE };
+    GstObject *top = gst_object_ref (element), *parent;
 
-    if (GST_IS_AGGREGATOR (element)) {
-        live = GST_CLOCK_TIME_IS_VALID (
-            gst_aggregator_get_latency (GST_AGGREGATOR (element)));
-    } else {
-        GstPad *sink = gst_element_get_static_pad (element, "sink");
-        GstQuery *query = gst_query_new_latency ();
-        if (gst_pad_peer_query (sink, query))
-            gst_query_parse_latency (query, &live, NULL, NULL);
-        gst_query_unref (query);
-        gst_object_unref (sink);
+    /* The whole pipeline: a file or a picture mixed into a live stream must
+     * not stop it */
+    while ((parent = gst_object_get_parent (top))) {
+        gst_object_unref (top);
+        top = parent;
     }
+    if (GST_IS_BIN (top)) {
+        GValue found = G_VALUE_INIT;
+        GstIterator *it = gst_bin_iterate_recurse (GST_BIN (top));
+        if (gst_iterator_find_custom (it, look_at_source, &found, &sources))
+            g_value_unset (&found);
+        gst_iterator_free (it);
+    }
+    gst_object_unref (top);
 
-    if (!live)
-        GST_ERROR_OBJECT (element, "iOS refuses GPU work in the background, "
-            "and the pipeline is not live: no picture to give out");
-    return live;
+    /* HTTP and HLS cameras do not call themselves live, but unlike a file
+     * they have no duration */
+    if (sources.live || (sources.network &&
+            gst_element_foreach_sink_pad (element, has_no_duration, NULL)))
+        return YES;
+
+    GST_ERROR_OBJECT (element, "iOS refuses GPU work in the background, and "
+        "the pipeline is not live: no picture to give out");
+    return NO;
 }
 
 VfMetalCommitResult

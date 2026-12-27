@@ -143,15 +143,57 @@ count_log (GstDebugCategory * category, GstDebugLevel level, const gchar * file,
     log_lines++;
 }
 
-/* --- A source that is not live: a file --- */
+/* --- Sources beside the element, to make its pipeline live or not --- */
+
+/* A source with an HTTP location that does not call itself live, as
+ * souphttpsrc */
+static GstURIType http_type (GType type) { return GST_URI_SRC; }
+static const gchar *const *
+http_protocols (GType type)
+{
+  static const gchar *protocols[] = { "http", NULL };
+  return protocols;
+}
+static gchar *
+http_uri (GstURIHandler * handler)
+{
+  return g_strdup ("http://camera/video");
+}
+static void
+http_handler_init (gpointer iface, gpointer data)
+{
+  ((GstURIHandlerInterface *) iface)->get_type = http_type;
+  ((GstURIHandlerInterface *) iface)->get_protocols = http_protocols;
+  ((GstURIHandlerInterface *) iface)->get_uri = http_uri;
+}
+typedef GstElement HttpSrc;
+typedef GstElementClass HttpSrcClass;
+G_DEFINE_TYPE_WITH_CODE (HttpSrc, http_src, GST_TYPE_ELEMENT,
+    G_IMPLEMENT_INTERFACE (GST_TYPE_URI_HANDLER, http_handler_init));
+static void http_src_class_init (HttpSrcClass * klass) { }
+static void
+http_src_init (HttpSrc * self)
+{
+  GST_OBJECT_FLAG_SET (self, GST_ELEMENT_FLAG_SOURCE);
+}
+
+static gint64 input_duration = -1;
 
 static gboolean
-not_live (GstPad * pad, GstObject * parent, GstQuery * query)
+input_query (GstPad * pad, GstObject * parent, GstQuery * query)
 {
-  if (GST_QUERY_TYPE (query) != GST_QUERY_LATENCY)
+  if (GST_QUERY_TYPE (query) != GST_QUERY_DURATION || input_duration < 0)
     return gst_pad_query_default (pad, parent, query);
-  gst_query_set_latency (query, FALSE, 0, GST_CLOCK_TIME_NONE);
+  gst_query_set_duration (query, GST_FORMAT_TIME, input_duration);
   return TRUE;
+}
+
+static GstElement *
+fake_source (gboolean live)
+{
+  GstElement *source = gst_element_factory_make ("fakesrc", NULL);
+  g_object_set (source, "is-live", live, NULL);
+  return source;
 }
 
 /* --- Frames --- */
@@ -193,8 +235,9 @@ set_properties (GstHarness * h, const char *properties)
   g_strfreev (props);
 }
 
+/* The element in one pipeline with @source; its input lasts @duration */
 static GstHarness *
-start (const Case * c)
+start_beside (const Case * c, GstElement * source, gint64 duration)
 {
   GstHarness *h = g_str_equal (c->element, "vfmetalcompositor")
       ? gst_harness_new_with_padnames (c->element, "sink_%u", "src")
@@ -206,7 +249,29 @@ start (const Case * c)
   set_input_size (h, c, 64);
   g_free (out);
   pts = 0;
+
+  GstElement *bin = gst_object_ref_sink (gst_bin_new (NULL));
+  gst_bin_add_many (GST_BIN (bin), h->element, source, NULL);
+  gst_pad_set_query_function (h->srcpad, input_query);
+  input_duration = duration;
   return h;
+}
+
+static GstHarness *
+start (const Case * c)
+{
+  return start_beside (c, fake_source (TRUE), -1);
+}
+
+static void
+stop (GstHarness * h)
+{
+  GstElement *bin = GST_ELEMENT (gst_object_get_parent (
+      GST_OBJECT (h->element)));
+  gst_bin_remove (GST_BIN (bin), h->element);
+  gst_object_unref (bin);
+  gst_object_unref (bin);
+  gst_harness_teardown (h);
 }
 
 /* Pushes one grey frame. Returns the level of the output, -1 when the element
@@ -307,7 +372,7 @@ run (const Case * c)
     int third = push (h, c, 160);
     CHECK (first == 160 && second == 160 && third == 160,
         "mixed stream: every frame copied (%d %d %d)", first, second, third);
-    gst_harness_teardown (h);
+    stop (h);
     gpu_works ();
     app ("DidBecomeActive");
     return;
@@ -435,20 +500,28 @@ run (const Case * c)
   gpu_refuses (MTLCommandBufferErrorOutOfMemory);
   first = push (h, c, 100);
   CHECK (first == -1, "another error in the background fails (%d)", first);
-  gst_harness_teardown (h);
+  stop (h);
 
-  /* A file export: a refusal is an error, no picture is repeated */
-  gpu_works ();
-  app ("DidBecomeActive");
-  h = start (c);
-  gst_pad_set_query_function (h->srcpad, not_live);
-  first = push (h, c, 100);
-  app ("DidEnterBackground");
-  gpu_refuses (MTLCommandBufferErrorNotPermitted);
-  second = push (h, c, 160);
-  CHECK (first > black && second == -1,
-      "not live: a refusal in the background fails (%d %d)", first, second);
-  gst_harness_teardown (h);
+  /* What a refusal does depends on the sources of the pipeline */
+  for (int i = 0; i < 4; i++) {
+    const char *what[] = { "a file export fails",
+      "a file mixed into a live stream repeats", "an HTTP camera repeats",
+      "an HTTP file fails" };
+    gboolean repeats = i == 1 || i == 2;
+    GstElement *source = i < 2 ? fake_source (i == 1)
+        : g_object_new (http_src_get_type (), NULL);
+
+    gpu_works ();
+    app ("DidBecomeActive");
+    h = start_beside (c, source, i == 2 ? -1 : 60 * GST_SECOND);
+    first = push (h, c, 100);
+    app ("DidEnterBackground");
+    gpu_refuses (MTLCommandBufferErrorNotPermitted);
+    second = push (h, c, 160);
+    CHECK (first > black && second == (repeats ? first : -1), "%s (%d %d)",
+        what[i], first, second);
+    stop (h);
+  }
 
   /* The same code, but the app is in front */
   gpu_works ();
@@ -459,7 +532,7 @@ run (const Case * c)
   first = push (h, c, 100);
   CHECK (first == -1, "NotPermitted in the foreground fails (%d)", first);
   gpu_works ();
-  gst_harness_teardown (h);
+  stop (h);
 }
 
 /* A transparent 8x8 picture for the overlay: the frame stays grey */

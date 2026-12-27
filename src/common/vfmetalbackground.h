@@ -50,8 +50,9 @@ void vf_metal_background_init (void);
  * nothing, repeat the last picture. */
 BOOL vf_metal_background_refused (void);
 
-/* After a refusal: YES when @element is in a live pipeline and repeats its last
- * picture, NO, with the error logged, when it has to fail. */
+/* After a refusal: YES when the pipeline of @element has a live source or plays
+ * an endless network stream, and @element repeats its last picture; NO, with
+ * the error logged, when it has to fail. */
 BOOL vf_metal_background_may_repeat (GstElement *element);
 
 /* Commits, waits for the end and tells a refusal from a failure. */
