@@ -145,46 +145,14 @@ count_log (GstDebugCategory * category, GstDebugLevel level, const gchar * file,
 
 /* --- Sources beside the element, to make its pipeline live or not --- */
 
-/* A source with an HTTP location that does not call itself live, as
- * souphttpsrc */
-static GstURIType http_type (GType type) { return GST_URI_SRC; }
-static const gchar *const *
-http_protocols (GType type)
-{
-  static const gchar *protocols[] = { "http", NULL };
-  return protocols;
-}
-static gchar *
-http_uri (GstURIHandler * handler)
-{
-  return g_strdup ("http://camera/video");
-}
-static void
-http_handler_init (gpointer iface, gpointer data)
-{
-  ((GstURIHandlerInterface *) iface)->get_type = http_type;
-  ((GstURIHandlerInterface *) iface)->get_protocols = http_protocols;
-  ((GstURIHandlerInterface *) iface)->get_uri = http_uri;
-}
-typedef GstElement HttpSrc;
-typedef GstElementClass HttpSrcClass;
-G_DEFINE_TYPE_WITH_CODE (HttpSrc, http_src, GST_TYPE_ELEMENT,
-    G_IMPLEMENT_INTERFACE (GST_TYPE_URI_HANDLER, http_handler_init));
-static void http_src_class_init (HttpSrcClass * klass) { }
-static void
-http_src_init (HttpSrc * self)
-{
-  GST_OBJECT_FLAG_SET (self, GST_ELEMENT_FLAG_SOURCE);
-}
-
-static gint64 input_duration = -1;
+static gboolean input_live = TRUE;
 
 static gboolean
 input_query (GstPad * pad, GstObject * parent, GstQuery * query)
 {
-  if (GST_QUERY_TYPE (query) != GST_QUERY_DURATION || input_duration < 0)
+  if (GST_QUERY_TYPE (query) != GST_QUERY_LATENCY)
     return gst_pad_query_default (pad, parent, query);
-  gst_query_set_duration (query, GST_FORMAT_TIME, input_duration);
+  gst_query_set_latency (query, input_live, 0, GST_CLOCK_TIME_NONE);
   return TRUE;
 }
 
@@ -235,9 +203,9 @@ set_properties (GstHarness * h, const char *properties)
   g_strfreev (props);
 }
 
-/* The element in one pipeline with @source; its input lasts @duration */
+/* The element in one pipeline with a source; both can be live or not */
 static GstHarness *
-start_beside (const Case * c, GstElement * source, gint64 duration)
+start_beside (const Case * c, gboolean source_live, gboolean live)
 {
   GstHarness *h = g_str_equal (c->element, "vfmetalcompositor")
       ? gst_harness_new_with_padnames (c->element, "sink_%u", "src")
@@ -250,25 +218,27 @@ start_beside (const Case * c, GstElement * source, gint64 duration)
   g_free (out);
   pts = 0;
 
-  GstElement *bin = gst_object_ref_sink (gst_bin_new (NULL));
+  GstElement *bin = gst_object_ref_sink (gst_pipeline_new (NULL));
   GstPad *in = gst_pad_get_peer (h->srcpad);
   GstPad *to = gst_pad_get_peer (h->sinkpad);
   gst_object_ref_sink (h->element);     /* floating: the bin would take it */
-  gst_bin_add_many (GST_BIN (bin), h->element, source, NULL);
+  gst_bin_add_many (GST_BIN (bin), h->element,
+      fake_source (source_live), NULL);
   /* The bin unlinks what it takes */
   gst_pad_link (h->srcpad, in);
   gst_pad_link (to, h->sinkpad);
   gst_object_unref (in);
   gst_object_unref (to);
   gst_pad_set_query_function (h->srcpad, input_query);
-  input_duration = duration;
+  input_live = live;
+  gst_element_set_state (bin, GST_STATE_PLAYING);
   return h;
 }
 
 static GstHarness *
 start (const Case * c)
 {
-  return start_beside (c, fake_source (TRUE), -1);
+  return start_beside (c, TRUE, TRUE);
 }
 
 static void
@@ -277,6 +247,7 @@ stop (GstHarness * h)
   GstElement *bin = GST_ELEMENT (gst_object_get_parent (
       GST_OBJECT (h->element)));
   gst_harness_teardown (h);
+  gst_element_set_state (bin, GST_STATE_NULL);
   gst_object_unref (bin);
   gst_object_unref (bin);
 }
@@ -509,23 +480,19 @@ run (const Case * c)
   CHECK (first == -1, "another error in the background fails (%d)", first);
   stop (h);
 
-  /* What a refusal does depends on the sources of the pipeline */
-  for (int i = 0; i < 4; i++) {
+  /* What a refusal does depends on the pipeline and on the input */
+  for (int i = 0; i < 3; i++) {
     const char *what[] = { "a file export fails",
-      "a file mixed into a live stream repeats", "an HTTP camera repeats",
-      "an HTTP file fails" };
-    gboolean repeats = i == 1 || i == 2;
-    GstElement *source = i < 2 ? fake_source (i == 1)
-        : g_object_new (http_src_get_type (), NULL);
+      "a file mixed into a live stream repeats", "a live input repeats" };
 
     gpu_works ();
     app ("DidBecomeActive");
-    h = start_beside (c, source, i == 2 ? -1 : 60 * GST_SECOND);
+    h = start_beside (c, i == 1, i == 2);
     first = push (h, c, 100);
     app ("DidEnterBackground");
     gpu_refuses (MTLCommandBufferErrorNotPermitted);
     second = push (h, c, 160);
-    CHECK (first > black && second == (repeats ? first : -1), "%s (%d %d)",
+    CHECK (first > black && second == (i ? first : -1), "%s (%d %d)",
         what[i], first, second);
     stop (h);
   }
