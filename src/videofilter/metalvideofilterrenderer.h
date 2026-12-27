@@ -72,6 +72,9 @@ typedef struct {
 - (void)applyStagedLUT;
 
 /* Lifecycle */
+/* A frame went out past the renderer: its picture is not the last any more. */
+- (void)forgetPicture;
+
 - (void)cleanup;
 
 @end

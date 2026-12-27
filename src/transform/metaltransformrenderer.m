@@ -400,6 +400,11 @@ build_uv_transform (VfMetalTransformMethod method, float *mat, float *offset)
     }
 }
 
+- (void)forgetPicture
+{
+    _yuvOutput.hasPicture = NO;
+}
+
 - (void)cleanup
 {
     [_textureCache clear];

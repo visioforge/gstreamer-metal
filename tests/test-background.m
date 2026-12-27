@@ -158,6 +158,7 @@ typedef struct
 
 static GstClockTime pts;
 static int in_size = 64;
+static gboolean progressive = FALSE;
 
 static void
 set_input_size (GstHarness * h, const Case * c, int size)
@@ -169,20 +170,25 @@ set_input_size (GstHarness * h, const Case * c, int size)
   g_free (in);
 }
 
-static GstHarness *
-start (const Case * c)
+static void
+set_properties (GstHarness * h, const char *properties)
 {
-  GstHarness *h = g_str_equal (c->element, "vfmetalcompositor")
-      ? gst_harness_new_with_padnames (c->element, "sink_%u", "src")
-      : gst_harness_new (c->element);
-  gchar **props = g_strsplit (c->properties, " ", -1);
+  gchar **props = g_strsplit (properties, " ", -1);
   for (int i = 0; props[i] && props[i][0]; i++) {
     gchar **kv = g_strsplit (props[i], "=", 2);
     gst_util_set_object_arg (G_OBJECT (h->element), kv[0], kv[1]);
     g_strfreev (kv);
   }
   g_strfreev (props);
+}
 
+static GstHarness *
+start (const Case * c)
+{
+  GstHarness *h = g_str_equal (c->element, "vfmetalcompositor")
+      ? gst_harness_new_with_padnames (c->element, "sink_%u", "src")
+      : gst_harness_new (c->element);
+  set_properties (h, c->properties);
   gchar *out = g_strdup_printf ("video/x-raw,format=%s,width=%d,height=%d,"
       "framerate=30/1", c->out_format, c->out_size, c->out_size);
   gst_harness_set_sink_caps_str (h, out);
@@ -219,7 +225,7 @@ push (GstHarness * h, const Case * c, guint8 grey)
   GST_BUFFER_PTS (in) = at;
   GST_BUFFER_DURATION (in) = FRAME;
   pts += FRAME;
-  if (strstr (c->extra_caps, "interleaved"))
+  if (c->extra_caps[0] && !progressive)
     GST_BUFFER_FLAG_SET (in,
         GST_VIDEO_BUFFER_FLAG_INTERLACED | GST_VIDEO_BUFFER_FLAG_TFF);
 
@@ -276,6 +282,25 @@ run (const Case * c)
   printf ("%s\n", c->name);
   gpu_works ();
   app ("DidBecomeActive");
+
+  /* A mixed stream: its progressive frames never see the GPU */
+  if (strstr (c->extra_caps, "mixed")) {
+    GstHarness *h = start (c);
+    push (h, c, 60);
+    progressive = TRUE;
+    app ("DidEnterBackground");
+    gpu_refuses (MTLCommandBufferErrorNotPermitted);
+    int first = push (h, c, 160);
+    progressive = FALSE;
+    int second = push (h, c, 160);
+    int third = push (h, c, 160);
+    CHECK (first == 160 && second == 160 && third == 160,
+        "mixed stream: every frame copied (%d %d %d)", first, second, third);
+    gst_harness_teardown (h);
+    gpu_works ();
+    app ("DidBecomeActive");
+    return;
+  }
 
   /* Home before the first picture */
   GstHarness *h = start (c);
@@ -369,6 +394,27 @@ run (const Case * c)
     set_input_size (h, c, 64);
   }
 
+  /* An effect that is off for a while lets the frames pass through */
+  const char *off = g_str_has_prefix (c->properties, "method") ? "method=0"
+      : g_str_has_prefix (c->properties, "saturation") ? "saturation=1"
+      : g_str_has_prefix (c->properties, "sharpness") ? "sharpness=0"
+      : g_str_has_prefix (c->properties, "location") ? "location=" : NULL;
+  if (off) {
+    set_properties (h, off);
+    first = push (h, c, 160);
+    push (h, c, 160);
+    app ("DidEnterBackground");
+    gpu_refuses (MTLCommandBufferErrorNotPermitted);
+    set_properties (h, c->properties);
+    second = push (h, c, 160);
+    CHECK (first == 160 && second == black,
+        "effect off, then on in the background: black, no old picture (%d %d)",
+        first, second);
+    gpu_works ();
+    app ("DidBecomeActive");
+    live = push (h, c, 100);
+  }
+
   /* An app that iOS lets use the GPU in the background */
   app ("DidEnterBackground");
   first = push (h, c, 220);
@@ -448,6 +494,8 @@ main (int argc, char **argv)
         interlaced},
     {"deinterlace NV12", "vfmetaldeinterlace", "", "NV12", "NV12", 64,
         interlaced},
+    {"deinterlace mixed", "vfmetaldeinterlace", "", "NV12", "NV12", 64,
+        ",interlace-mode=mixed"},
   };
   for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
     @autoreleasepool {

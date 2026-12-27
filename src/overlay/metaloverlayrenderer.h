@@ -48,6 +48,9 @@ typedef struct {
               output:(GstVideoFrame *)outFrame
               params:(const OverlayParams *)params;
 
+/* A frame went out past the renderer: its picture is not the last any more. */
+- (void)forgetPicture;
+
 - (void)cleanup;
 
 @end

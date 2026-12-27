@@ -756,6 +756,11 @@ parse_png_lut (const char *path, id<MTLDevice> device, int *outSize)
     _lutStaged = NO;
 }
 
+- (void)forgetPicture
+{
+    _yuvOutput.hasPicture = NO;
+}
+
 - (void)cleanup
 {
     [_textureCache clear];

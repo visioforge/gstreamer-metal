@@ -301,9 +301,19 @@ typedef struct {
 }
 
 - (void)repeatPicture:(GstVideoFrame *)outFrame
+                input:(GstVideoFrame *)inFrame
 {
     /* The next picture from the GPU must not pair with one from before */
     _hasPrevFrame = NO;
+
+    /* The progressive frames of a mixed stream are copied past the renderer
+     * and stay live. Copy the interlaced ones too: a repeated picture between
+     * them would jump back in time. */
+    if (GST_VIDEO_INFO_INTERLACE_MODE (&inFrame->info) ==
+            GST_VIDEO_INTERLACE_MODE_MIXED &&
+        gst_video_frame_copy (outFrame, inFrame))
+        return;
+
     [_yuvOutput repeatToFrame:outFrame sourceTexture:_outputRGBA
                         width:_width height:_height];
 }
@@ -313,7 +323,7 @@ typedef struct {
               params:(const DeinterlaceParams *)params
 {
     if (vf_metal_background_refused ()) {
-        [self repeatPicture:outFrame];
+        [self repeatPicture:outFrame input:inFrame];
         return YES;
     }
 
@@ -407,7 +417,7 @@ typedef struct {
             case VF_METAL_COMMIT_DONE:
                 break;
             case VF_METAL_COMMIT_REFUSED:
-                [self repeatPicture:outFrame];
+                [self repeatPicture:outFrame input:inFrame];
                 return YES;
             case VF_METAL_COMMIT_FAILED:
                 return NO;

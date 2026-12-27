@@ -421,6 +421,11 @@ typedef struct {
     }
 }
 
+- (void)forgetPicture
+{
+    _yuvOutput.hasPicture = NO;
+}
+
 - (void)cleanup
 {
     [_textureCache clear];

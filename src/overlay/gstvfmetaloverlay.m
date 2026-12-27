@@ -163,6 +163,19 @@ gst_vf_metal_overlay_set_info (GstVideoFilter * filter,
   return TRUE;
 }
 
+/* --- before_transform --- */
+
+/* Called for every buffer, in passthrough too, on the streaming thread */
+static void
+gst_vf_metal_overlay_before_transform (GstBaseTransform * trans,
+    GstBuffer * buffer)
+{
+  GstVfMetalOverlay *self = GST_VF_METAL_OVERLAY (trans);
+
+  if (self->renderer && gst_base_transform_is_passthrough (trans))
+    [(__bridge MetalOverlayRenderer *)self->renderer forgetPicture];
+}
+
 /* --- transform_frame --- */
 
 static GstFlowReturn
@@ -489,6 +502,9 @@ gst_vf_metal_overlay_class_init (GstVfMetalOverlayClass * klass)
       GST_DEBUG_FUNCPTR (gst_vf_metal_overlay_set_context);
   ((GstBaseTransformClass *) klass)->query =
       GST_DEBUG_FUNCPTR (gst_vf_metal_overlay_query);
+
+  ((GstBaseTransformClass *) klass)->before_transform =
+      GST_DEBUG_FUNCPTR (gst_vf_metal_overlay_before_transform);
 
   gstvideofilter_class->set_info =
       GST_DEBUG_FUNCPTR (gst_vf_metal_overlay_set_info);

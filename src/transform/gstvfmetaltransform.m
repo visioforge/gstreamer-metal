@@ -278,6 +278,9 @@ gst_vf_metal_transform_before_transform (GstBaseTransform * trans,
   if (!filter->negotiated)
     return;
 
+  if (self->renderer && gst_base_transform_is_passthrough (trans))
+    [(__bridge MetalTransformRenderer *)self->renderer forgetPicture];
+
   GST_OBJECT_LOCK (self);
   if (self->method == self->applied_method &&
       self->crop_top == self->applied_crop_top &&
@@ -348,10 +351,6 @@ gst_vf_metal_transform_set_info (GstVideoFilter * filter,
   @autoreleasepool {
     MetalTransformRenderer *renderer =
         (__bridge MetalTransformRenderer *)self->renderer;
-    /* It does not see the frames that pass through: the picture it holds is
-     * not the last one any more. */
-    if (passthrough)
-      [renderer cleanup];
     if (![renderer configureWithInputInfo:in_info outputInfo:out_info]) {
       GST_ERROR_OBJECT (self, "Failed to configure Metal renderer");
       return FALSE;
