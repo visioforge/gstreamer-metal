@@ -231,6 +231,10 @@ start_beside (const Case * c, gboolean source_live, gboolean live)
   gst_object_unref (to);
   gst_pad_set_query_function (h->srcpad, input_query);
   input_live = live;
+  /* The clock of the harness, which stands still: no frame may time out */
+  GstTestClock *clock = gst_harness_get_testclock (h);
+  gst_pipeline_use_clock (GST_PIPELINE (bin), GST_CLOCK (clock));
+  gst_object_unref (clock);
   gst_element_set_state (bin, GST_STATE_PLAYING);
   return h;
 }

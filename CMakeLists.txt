@@ -82,7 +82,7 @@ else()
 
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(GST REQUIRED
-        gstreamer-1.0
+        gstreamer-1.0>=1.24
         gstreamer-video-1.0
         gstreamer-base-1.0
     )

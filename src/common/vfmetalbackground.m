@@ -91,7 +91,9 @@ vf_metal_background_may_repeat (GstElement *element)
     GstObject *top = gst_object_ref (element), *parent;
     gboolean live;
 
-    /* The whole pipeline: a file mixed into a live stream must not stop it */
+    /* The whole pipeline: a file mixed into a live stream must not stop it.
+     * GStreamer decides this once, when the pipeline has reached PAUSED: a
+     * live source that joins later does not count, only the input below. */
     while ((parent = gst_object_get_parent (top))) {
         gst_object_unref (top);
         top = parent;
