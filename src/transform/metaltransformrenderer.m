@@ -25,6 +25,7 @@
 #import "vfmetaltextureutil.h"
 #import "vfmetalshaders.h"
 #import "vfmetalyuvoutput.h"
+#import "vfmetalbackground.h"
 
 #include <gst/gst.h>
 #include <math.h>
@@ -248,10 +249,21 @@ build_uv_transform (VfMetalTransformMethod method, float *mat, float *offset)
     return YES;
 }
 
+- (void)repeatPicture:(GstVideoFrame *)outFrame
+{
+    [_yuvOutput repeatToFrame:outFrame sourceTexture:_renderTarget
+                        width:_outWidth height:_outHeight];
+}
+
 - (BOOL)processFrame:(GstVideoFrame *)inFrame
               output:(GstVideoFrame *)outFrame
               params:(const TransformParams *)params
 {
+    if (vf_metal_background_refused ()) {
+        [self repeatPicture:outFrame];
+        return YES;
+    }
+
     @autoreleasepool {
         [_textureCache resetFrameIndex];
 
@@ -378,13 +390,14 @@ build_uv_transform (VfMetalTransformMethod method, float *mat, float *offset)
                               outFrame:outFrame];
 
         /* Commit and wait */
-        [commandBuffer commit];
-        [commandBuffer waitUntilCompleted];
-
-        if (commandBuffer.status == MTLCommandBufferStatusError) {
-            GST_ERROR ("Metal command buffer failed: %s",
-                       commandBuffer.error.localizedDescription.UTF8String);
-            return NO;
+        switch (vf_metal_commit_and_wait (commandBuffer)) {
+            case VF_METAL_COMMIT_DONE:
+                break;
+            case VF_METAL_COMMIT_REFUSED:
+                [self repeatPicture:outFrame];
+                return YES;
+            case VF_METAL_COMMIT_FAILED:
+                return NO;
         }
 
         /* Read back */

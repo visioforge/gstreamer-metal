@@ -25,6 +25,7 @@
 #import "vfmetaltextureutil.h"
 #import "vfmetalshaders.h"
 #import "vfmetalyuvoutput.h"
+#import "vfmetalbackground.h"
 
 #include <gst/gst.h>
 
@@ -339,9 +340,39 @@ typedef struct {
     return YES;
 }
 
+- (void)readbackToFrame:(GstVideoFrame *)outFrame
+{
+    GstVideoFormat outFmt = GST_VIDEO_FRAME_FORMAT (outFrame);
+
+    if (outFmt == GST_VIDEO_FORMAT_UYVY || outFmt == GST_VIDEO_FORMAT_YUY2) {
+        [_outputPacked getBytes:GST_VIDEO_FRAME_PLANE_DATA (outFrame, 0)
+                    bytesPerRow:GST_VIDEO_FRAME_PLANE_STRIDE (outFrame, 0)
+                     fromRegion:MTLRegionMake2D(0, 0, _outWidth / 2,
+                                                _outHeight)
+                    mipmapLevel:0];
+        _yuvOutput.hasPicture = YES;
+    } else {
+        [_yuvOutput readbackToFrame:outFrame sourceTexture:_renderTarget
+                              width:_outWidth height:_outHeight];
+    }
+}
+
+- (void)repeatPicture:(GstVideoFrame *)outFrame
+{
+    if (_yuvOutput.hasPicture)
+        [self readbackToFrame:outFrame];
+    else
+        vf_metal_fill_black (outFrame);
+}
+
 - (BOOL)processFrame:(GstVideoFrame *)inFrame
               output:(GstVideoFrame *)outFrame
 {
+    if (vf_metal_background_refused ()) {
+        [self repeatPicture:outFrame];
+        return YES;
+    }
+
     @autoreleasepool {
         [_textureCache resetFrameIndex];
 
@@ -495,27 +526,17 @@ typedef struct {
         }
 
         /* Commit and wait */
-        [commandBuffer commit];
-        [commandBuffer waitUntilCompleted];
-
-        if (commandBuffer.status == MTLCommandBufferStatusError) {
-            GST_ERROR ("Metal command buffer failed: %s",
-                       commandBuffer.error.localizedDescription.UTF8String);
-            return NO;
+        switch (vf_metal_commit_and_wait (commandBuffer)) {
+            case VF_METAL_COMMIT_DONE:
+                break;
+            case VF_METAL_COMMIT_REFUSED:
+                [self repeatPicture:outFrame];
+                return YES;
+            case VF_METAL_COMMIT_FAILED:
+                return NO;
         }
 
-        /* Read back to GstVideoFrame */
-        if (outFmt == GST_VIDEO_FORMAT_UYVY ||
-            outFmt == GST_VIDEO_FORMAT_YUY2) {
-            [_outputPacked getBytes:GST_VIDEO_FRAME_PLANE_DATA (outFrame, 0)
-                        bytesPerRow:GST_VIDEO_FRAME_PLANE_STRIDE (outFrame, 0)
-                         fromRegion:MTLRegionMake2D(0, 0, _outWidth / 2,
-                                                    _outHeight)
-                        mipmapLevel:0];
-        } else {
-            [_yuvOutput readbackToFrame:outFrame sourceTexture:_renderTarget
-                                  width:_outWidth height:_outHeight];
-        }
+        [self readbackToFrame:outFrame];
 
         return YES;
     }

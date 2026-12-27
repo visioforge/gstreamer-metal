@@ -25,6 +25,7 @@
 #import "vfmetaltextureutil.h"
 #import "vfmetalshaders.h"
 #import "vfmetalyuvoutput.h"
+#import "vfmetalbackground.h"
 
 #include <gst/gst.h>
 
@@ -299,10 +300,23 @@ typedef struct {
     }
 }
 
+- (void)repeatPicture:(GstVideoFrame *)outFrame
+{
+    /* The next picture from the GPU must not pair with one from before */
+    _hasPrevFrame = NO;
+    [_yuvOutput repeatToFrame:outFrame sourceTexture:_outputRGBA
+                        width:_width height:_height];
+}
+
 - (BOOL)processFrame:(GstVideoFrame *)inFrame
               output:(GstVideoFrame *)outFrame
               params:(const DeinterlaceParams *)params
 {
+    if (vf_metal_background_refused ()) {
+        [self repeatPicture:outFrame];
+        return YES;
+    }
+
     @autoreleasepool {
         id<MTLCommandBuffer> commandBuffer = [_commandQueue commandBuffer];
         if (!commandBuffer) {
@@ -389,13 +403,14 @@ typedef struct {
                                  width:_width height:_height
                               outFrame:outFrame];
 
-        [commandBuffer commit];
-        [commandBuffer waitUntilCompleted];
-
-        if (commandBuffer.status == MTLCommandBufferStatusError) {
-            GST_ERROR ("Metal command buffer failed: %s",
-                       commandBuffer.error.localizedDescription.UTF8String);
-            return NO;
+        switch (vf_metal_commit_and_wait (commandBuffer)) {
+            case VF_METAL_COMMIT_DONE:
+                break;
+            case VF_METAL_COMMIT_REFUSED:
+                [self repeatPicture:outFrame];
+                return YES;
+            case VF_METAL_COMMIT_FAILED:
+                return NO;
         }
 
         /* Save current as previous for next frame */
@@ -407,9 +422,10 @@ typedef struct {
         id<MTLBlitCommandEncoder> blit = [copyCmd blitCommandEncoder];
         [blit copyFromTexture:_inputRGBA toTexture:_prevFrameRGBA];
         [blit endEncoding];
-        [copyCmd commit];
-        [copyCmd waitUntilCompleted];
-        _hasPrevFrame = YES;
+        VfMetalCommitResult copied = vf_metal_commit_and_wait (copyCmd);
+        if (copied == VF_METAL_COMMIT_FAILED)
+            return NO;
+        _hasPrevFrame = (copied == VF_METAL_COMMIT_DONE);
 
         /* Read back */
         [_yuvOutput readbackToFrame:outFrame sourceTexture:_outputRGBA

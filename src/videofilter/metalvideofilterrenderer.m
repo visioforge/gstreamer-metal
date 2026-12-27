@@ -25,6 +25,7 @@
 #import "vfmetaltextureutil.h"
 #import "vfmetalshaders.h"
 #import "vfmetalyuvoutput.h"
+#import "vfmetalbackground.h"
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
 
@@ -323,6 +324,7 @@ parse_png_lut (const char *path, id<MTLDevice> device, int *outSize)
     id<MTLComputePipelineState> _computeUnsharp;
 
     /* Intermediate textures */
+    id<MTLTexture> _lastPicture;        /* the one the last frame ended in */
     id<MTLTexture> _renderTarget;       /* RGBA render target for color adjustments */
     id<MTLTexture> _blurTemp;           /* Temporary for horizontal blur pass */
     id<MTLTexture> _blurResult;         /* Result of vertical blur pass */
@@ -511,10 +513,21 @@ parse_png_lut (const char *path, id<MTLDevice> device, int *outSize)
     return YES;
 }
 
+- (void)repeatPicture:(GstVideoFrame *)outFrame
+{
+    [_yuvOutput repeatToFrame:outFrame sourceTexture:_lastPicture
+                        width:_width height:_height];
+}
+
 - (BOOL)processFrame:(GstVideoFrame *)inFrame
               output:(GstVideoFrame *)outFrame
               params:(const VideoFilterParams *)params
 {
+    if (vf_metal_background_refused ()) {
+        [self repeatPicture:outFrame];
+        return YES;
+    }
+
     @autoreleasepool {
         [_textureCache resetFrameIndex];
 
@@ -690,16 +703,18 @@ parse_png_lut (const char *path, id<MTLDevice> device, int *outSize)
                               outFrame:outFrame];
 
         /* Commit and wait */
-        [commandBuffer commit];
-        [commandBuffer waitUntilCompleted];
-
-        if (commandBuffer.status == MTLCommandBufferStatusError) {
-            GST_ERROR ("Metal command buffer failed: %s",
-                       commandBuffer.error.localizedDescription.UTF8String);
-            return NO;
+        switch (vf_metal_commit_and_wait (commandBuffer)) {
+            case VF_METAL_COMMIT_DONE:
+                break;
+            case VF_METAL_COMMIT_REFUSED:
+                [self repeatPicture:outFrame];
+                return YES;
+            case VF_METAL_COMMIT_FAILED:
+                return NO;
         }
 
         /* Read back to GstVideoFrame */
+        _lastPicture = finalTexture;
         [_yuvOutput readbackToFrame:outFrame sourceTexture:finalTexture
                               width:_width height:_height];
 
@@ -748,6 +763,7 @@ parse_png_lut (const char *path, id<MTLDevice> device, int *outSize)
 {
     [_textureCache clear];
     _renderTarget = nil;
+    _lastPicture = nil;
     _blurTemp = nil;
     _blurResult = nil;
     [_yuvOutput cleanup];

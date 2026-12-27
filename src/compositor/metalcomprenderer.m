@@ -24,6 +24,7 @@
 #import "vfmetaltextureutil.h"
 #import "vfmetalshaders.h"
 #import "vfmetalyuvoutput.h"
+#import "vfmetalbackground.h"
 #import <QuartzCore/QuartzCore.h>
 
 #include <gst/gst.h>
@@ -363,11 +364,22 @@ fragment float4 checkerFragment(
     return _outputTexture != nil;
 }
 
+- (void)repeatPicture:(GstVideoFrame *)outFrame
+{
+    [_yuvOutput repeatToFrame:outFrame sourceTexture:_outputTexture
+                        width:_outputWidth height:_outputHeight];
+}
+
 - (BOOL)compositeWithInputs:(MetalPadInput *)inputs
                       count:(int)count
                  background:(MetalBackgroundType)background
                    outFrame:(GstVideoFrame *)outFrame
 {
+    if (vf_metal_background_refused ()) {
+        [self repeatPicture:outFrame];
+        return YES;
+    }
+
     @autoreleasepool {
         [_textureCache resetFrameIndex];
 
@@ -534,13 +546,14 @@ fragment float4 checkerFragment(
         /* No synchronizeResource needed — we use MTLStorageModeShared,
          * so waitUntilCompleted alone guarantees CPU coherency. */
 
-        [commandBuffer commit];
-        [commandBuffer waitUntilCompleted];
-
-        if (commandBuffer.status == MTLCommandBufferStatusError) {
-            GST_ERROR ("Metal command buffer failed: %s",
-                       commandBuffer.error.localizedDescription.UTF8String);
-            return NO;
+        switch (vf_metal_commit_and_wait (commandBuffer)) {
+            case VF_METAL_COMMIT_DONE:
+                break;
+            case VF_METAL_COMMIT_REFUSED:
+                [self repeatPicture:outFrame];
+                return YES;
+            case VF_METAL_COMMIT_FAILED:
+                return NO;
         }
 
         /* Read back to GstVideoFrame */

@@ -53,9 +53,22 @@
                   width:(NSUInteger)width
                  height:(NSUInteger)height;
 
+/* The plane textures and the source hold a finished picture. Set by
+ * readbackToFrame, cleared by configure and cleanup. */
+@property (nonatomic) BOOL hasPicture;
+
+/* Gives out the last picture again, a black one when there is none yet. */
+- (void)repeatToFrame:(GstVideoFrame *)outFrame
+        sourceTexture:(id<MTLTexture>)rgbaSource
+                width:(NSUInteger)width
+               height:(NSUInteger)height;
+
 /* Release all textures and pipeline states. */
 - (void)cleanup;
 
 @end
+
+/* Fills a BGRA, RGBA, NV12, I420, UYVY or YUY2 frame with opaque black. */
+void vf_metal_fill_black (GstVideoFrame *frame);
 
 #endif /* __VF_METAL_YUV_OUTPUT_H__ */

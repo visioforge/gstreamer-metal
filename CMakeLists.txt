@@ -123,6 +123,7 @@ set(COMMON_SOURCES
     src/common/vfmetaltextureutil.m
     src/common/vfmetalshaders.m
     src/common/vfmetalyuvoutput.m
+    src/common/vfmetalbackground.m
 )
 
 # Compositor element
@@ -278,6 +279,7 @@ if(BUILD_IOS)
         src/common/vfmetaltextureutil.h
         src/common/vfmetalshaders.h
         src/common/vfmetalyuvoutput.h
+        src/common/vfmetalbackground.h
         DESTINATION include/gst-vf-metal
     )
 else()
