@@ -194,9 +194,9 @@ push (GstHarness * h, const Case * c, guint8 grey)
       gst_video_format_from_string (c->in_format), 64, 64);
   GstBuffer *in = gst_buffer_new_allocate (NULL, info.size, NULL);
   GstVideoFrame f;
+  gst_buffer_memset (in, 0, 128, info.size);
   gst_video_frame_map (&f, &info, in, GST_MAP_WRITE);
   if (GST_VIDEO_INFO_IS_YUV (&info)) {
-    gst_buffer_memset (in, 0, 128, info.size);
     memset (GST_VIDEO_FRAME_PLANE_DATA (&f, 0), grey,
         GST_VIDEO_FRAME_PLANE_STRIDE (&f, 0) * 64);
   } else {
@@ -241,8 +241,11 @@ push (GstHarness * h, const Case * c, guint8 grey)
           int got = data[y * GST_VIDEO_FRAME_COMP_STRIDE (&f, comp) +
               x * GST_VIDEO_FRAME_COMP_PSTRIDE (&f, comp)];
           /* RGB and back moves a level by a step or two */
-          if (ABS (got - want) > 3)
+          if (ABS (got - want) > 3 && level != -2) {
+            printf ("  component %u at (%d,%d): %d, expected %d\n", comp, x, y,
+                got, want);
             level = -2;
+          }
         }
     }
     gst_video_frame_unmap (&f);
