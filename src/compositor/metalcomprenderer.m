@@ -364,10 +364,14 @@ fragment float4 checkerFragment(
     return _outputTexture != nil;
 }
 
-- (void)repeatPicture:(GstVideoFrame *)outFrame
+- (BOOL)repeatPicture:(GstVideoFrame *)outFrame
 {
+    if (!vf_metal_background_may_repeat (_element))
+        return NO;
+
     [_yuvOutput repeatToFrame:outFrame sourceTexture:_outputTexture
                         width:_outputWidth height:_outputHeight];
+    return YES;
 }
 
 - (BOOL)compositeWithInputs:(MetalPadInput *)inputs
@@ -376,8 +380,7 @@ fragment float4 checkerFragment(
                    outFrame:(GstVideoFrame *)outFrame
 {
     if (vf_metal_background_refused ()) {
-        [self repeatPicture:outFrame];
-        return YES;
+        return [self repeatPicture:outFrame];
     }
 
     @autoreleasepool {
@@ -550,8 +553,7 @@ fragment float4 checkerFragment(
             case VF_METAL_COMMIT_DONE:
                 break;
             case VF_METAL_COMMIT_REFUSED:
-                [self repeatPicture:outFrame];
-                return YES;
+                return [self repeatPicture:outFrame];
             case VF_METAL_COMMIT_FAILED:
                 return NO;
         }

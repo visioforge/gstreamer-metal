@@ -510,10 +510,14 @@ parse_png_lut (const char *path, id<MTLDevice> device, int *outSize)
     return YES;
 }
 
-- (void)repeatPicture:(GstVideoFrame *)outFrame
+- (BOOL)repeatPicture:(GstVideoFrame *)outFrame
 {
+    if (!vf_metal_background_may_repeat (_element))
+        return NO;
+
     [_yuvOutput repeatToFrame:outFrame sourceTexture:_lastPicture
                         width:_width height:_height];
+    return YES;
 }
 
 - (BOOL)processFrame:(GstVideoFrame *)inFrame
@@ -521,8 +525,7 @@ parse_png_lut (const char *path, id<MTLDevice> device, int *outSize)
               params:(const VideoFilterParams *)params
 {
     if (vf_metal_background_refused ()) {
-        [self repeatPicture:outFrame];
-        return YES;
+        return [self repeatPicture:outFrame];
     }
 
     @autoreleasepool {
@@ -704,8 +707,7 @@ parse_png_lut (const char *path, id<MTLDevice> device, int *outSize)
             case VF_METAL_COMMIT_DONE:
                 break;
             case VF_METAL_COMMIT_REFUSED:
-                [self repeatPicture:outFrame];
-                return YES;
+                return [self repeatPicture:outFrame];
             case VF_METAL_COMMIT_FAILED:
                 return NO;
         }

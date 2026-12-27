@@ -494,6 +494,7 @@ gst_vf_metal_convertscale_open (GstVfMetalConvertScale * self)
           ("Failed to create Metal renderer"), (NULL));
       return FALSE;
     }
+    renderer.element = GST_ELEMENT (self);
     self->renderer = (__bridge_retained void *)renderer;
   }
 

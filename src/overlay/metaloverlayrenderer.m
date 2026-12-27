@@ -276,10 +276,14 @@ typedef struct {
     _overlayHeight = 0;
 }
 
-- (void)repeatPicture:(GstVideoFrame *)outFrame
+- (BOOL)repeatPicture:(GstVideoFrame *)outFrame
 {
+    if (!vf_metal_background_may_repeat (_element))
+        return NO;
+
     [_yuvOutput repeatToFrame:outFrame sourceTexture:_renderTarget
                         width:_width height:_height];
+    return YES;
 }
 
 - (BOOL)processFrame:(GstVideoFrame *)inFrame
@@ -287,8 +291,7 @@ typedef struct {
               params:(const OverlayParams *)params
 {
     if (vf_metal_background_refused ()) {
-        [self repeatPicture:outFrame];
-        return YES;
+        return [self repeatPicture:outFrame];
     }
 
     @autoreleasepool {
@@ -407,8 +410,7 @@ typedef struct {
             case VF_METAL_COMMIT_DONE:
                 break;
             case VF_METAL_COMMIT_REFUSED:
-                [self repeatPicture:outFrame];
-                return YES;
+                return [self repeatPicture:outFrame];
             case VF_METAL_COMMIT_FAILED:
                 return NO;
         }

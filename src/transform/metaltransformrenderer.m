@@ -241,10 +241,14 @@ build_uv_transform (VfMetalTransformMethod method, float *mat, float *offset)
     return YES;
 }
 
-- (void)repeatPicture:(GstVideoFrame *)outFrame
+- (BOOL)repeatPicture:(GstVideoFrame *)outFrame
 {
+    if (!vf_metal_background_may_repeat (_element))
+        return NO;
+
     [_yuvOutput repeatToFrame:outFrame sourceTexture:_renderTarget
                         width:_outWidth height:_outHeight];
+    return YES;
 }
 
 - (BOOL)processFrame:(GstVideoFrame *)inFrame
@@ -252,8 +256,7 @@ build_uv_transform (VfMetalTransformMethod method, float *mat, float *offset)
               params:(const TransformParams *)params
 {
     if (vf_metal_background_refused ()) {
-        [self repeatPicture:outFrame];
-        return YES;
+        return [self repeatPicture:outFrame];
     }
 
     @autoreleasepool {
@@ -386,8 +389,7 @@ build_uv_transform (VfMetalTransformMethod method, float *mat, float *offset)
             case VF_METAL_COMMIT_DONE:
                 break;
             case VF_METAL_COMMIT_REFUSED:
-                [self repeatPicture:outFrame];
-                return YES;
+                return [self repeatPicture:outFrame];
             case VF_METAL_COMMIT_FAILED:
                 return NO;
         }

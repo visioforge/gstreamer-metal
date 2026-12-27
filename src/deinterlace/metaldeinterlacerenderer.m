@@ -300,9 +300,12 @@ typedef struct {
     }
 }
 
-- (void)repeatPicture:(GstVideoFrame *)outFrame
+- (BOOL)repeatPicture:(GstVideoFrame *)outFrame
                 input:(GstVideoFrame *)inFrame
 {
+    if (!vf_metal_background_may_repeat (_element))
+        return NO;
+
     /* The next picture from the GPU must not pair with one from before */
     _hasPrevFrame = NO;
 
@@ -312,10 +315,11 @@ typedef struct {
     if (GST_VIDEO_INFO_INTERLACE_MODE (&inFrame->info) ==
             GST_VIDEO_INTERLACE_MODE_MIXED &&
         gst_video_frame_copy (outFrame, inFrame))
-        return;
+        return YES;
 
     [_yuvOutput repeatToFrame:outFrame sourceTexture:_outputRGBA
                         width:_width height:_height];
+    return YES;
 }
 
 - (BOOL)processFrame:(GstVideoFrame *)inFrame
@@ -323,8 +327,7 @@ typedef struct {
               params:(const DeinterlaceParams *)params
 {
     if (vf_metal_background_refused ()) {
-        [self repeatPicture:outFrame input:inFrame];
-        return YES;
+        return [self repeatPicture:outFrame input:inFrame];
     }
 
     @autoreleasepool {
@@ -417,8 +420,7 @@ typedef struct {
             case VF_METAL_COMMIT_DONE:
                 break;
             case VF_METAL_COMMIT_REFUSED:
-                [self repeatPicture:outFrame input:inFrame];
-                return YES;
+                return [self repeatPicture:outFrame input:inFrame];
             case VF_METAL_COMMIT_FAILED:
                 return NO;
         }

@@ -51,6 +51,9 @@ typedef struct {
 
 - (instancetype)initWithDevice:(id<MTLDevice>)device;
 
+/* The element that owns the renderer, asked whether its pipeline is live. */
+@property (nonatomic, assign) GstElement *element;
+
 - (BOOL)configureWithInputInfo:(GstVideoInfo *)inInfo
                     outputInfo:(GstVideoInfo *)outInfo;
 

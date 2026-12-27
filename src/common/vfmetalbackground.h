@@ -25,10 +25,14 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
+#include <gst/gst.h>
+
 /* iOS does not run a command buffer that an app commits in the background:
  * it ends with MTLCommandBufferErrorNotPermitted. An element that gets this
- * answer gives out its last picture again instead of failing, and nothing is
- * committed until the app returns: Apple asks an app to stop. */
+ * answer in a live pipeline gives out its last picture again instead of
+ * failing, and nothing is committed until the app returns: Apple asks an app
+ * to stop. In a pipeline that is not live the refusal stays an error: a file
+ * export must not finish with one picture in all of its frames. */
 
 typedef enum {
     VF_METAL_COMMIT_DONE,
@@ -45,6 +49,10 @@ void vf_metal_background_init (void);
 /* YES from the first refused command buffer until the app returns: commit
  * nothing, repeat the last picture. */
 BOOL vf_metal_background_refused (void);
+
+/* After a refusal: YES when @element is in a live pipeline and repeats its last
+ * picture, NO, with the error logged, when it has to fail. */
+BOOL vf_metal_background_may_repeat (GstElement *element);
 
 /* Commits, waits for the end and tells a refusal from a failure. */
 VfMetalCommitResult vf_metal_commit_and_wait (id<MTLCommandBuffer> buffer);

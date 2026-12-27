@@ -943,6 +943,7 @@ gst_vf_metal_compositor_open (GstVfMetalCompositor * self)
           ("Failed to create Metal renderer"), (NULL));
       return FALSE;
     }
+    renderer.element = GST_ELEMENT (self);
     self->renderer = (__bridge_retained void *)renderer;
   }
 

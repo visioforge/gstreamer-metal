@@ -23,6 +23,7 @@
 #import "vfmetaldevice.h"
 
 #include <stdatomic.h>
+#include <gst/base/gstaggregator.h>
 
 #define GST_CAT_DEFAULT gst_vf_metal_debug
 
@@ -72,6 +73,29 @@ vf_metal_background_refused (void)
     return atomic_load (&app_state) == APP_REFUSED;
 }
 
+BOOL
+vf_metal_background_may_repeat (GstElement *element)
+{
+    gboolean live = FALSE;
+
+    if (GST_IS_AGGREGATOR (element)) {
+        live = GST_CLOCK_TIME_IS_VALID (
+            gst_aggregator_get_latency (GST_AGGREGATOR (element)));
+    } else {
+        GstPad *sink = gst_element_get_static_pad (element, "sink");
+        GstQuery *query = gst_query_new_latency ();
+        if (gst_pad_peer_query (sink, query))
+            gst_query_parse_latency (query, &live, NULL, NULL);
+        gst_query_unref (query);
+        gst_object_unref (sink);
+    }
+
+    if (!live)
+        GST_ERROR_OBJECT (element, "iOS refuses GPU work in the background, "
+            "and the pipeline is not live: no picture to give out");
+    return live;
+}
+
 VfMetalCommitResult
 vf_metal_commit_and_wait (id<MTLCommandBuffer> buffer)
 {
@@ -98,8 +122,9 @@ vf_metal_commit_and_wait (id<MTLCommandBuffer> buffer)
         int expected = APP_BACKGROUND;
         if (atomic_compare_exchange_strong (&app_state, &expected,
                 APP_REFUSED) && !atomic_exchange (&refusal_logged, true))
-            GST_WARNING ("iOS refuses GPU work in the background, the last "
-                "picture is repeated until the app returns (%s %ld, after "
+            GST_WARNING ("iOS refuses GPU work in the background, live "
+                "pipelines repeat the last picture until the app returns "
+                "(%s %ld, after "
                 "%" G_GINT64_FORMAT " us): %s", error.domain.UTF8String,
                 (long) error.code, g_get_monotonic_time () - start,
                 error.localizedDescription.UTF8String);

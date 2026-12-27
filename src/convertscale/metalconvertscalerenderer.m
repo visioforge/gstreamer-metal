@@ -357,20 +357,23 @@ typedef struct {
     }
 }
 
-- (void)repeatPicture:(GstVideoFrame *)outFrame
+- (BOOL)repeatPicture:(GstVideoFrame *)outFrame
 {
+    if (!vf_metal_background_may_repeat (_element))
+        return NO;
+
     if (_yuvOutput.hasPicture)
         [self readbackToFrame:outFrame];
     else
         vf_metal_fill_black (outFrame);
+    return YES;
 }
 
 - (BOOL)processFrame:(GstVideoFrame *)inFrame
               output:(GstVideoFrame *)outFrame
 {
     if (vf_metal_background_refused ()) {
-        [self repeatPicture:outFrame];
-        return YES;
+        return [self repeatPicture:outFrame];
     }
 
     @autoreleasepool {
@@ -530,8 +533,7 @@ typedef struct {
             case VF_METAL_COMMIT_DONE:
                 break;
             case VF_METAL_COMMIT_REFUSED:
-                [self repeatPicture:outFrame];
-                return YES;
+                return [self repeatPicture:outFrame];
             case VF_METAL_COMMIT_FAILED:
                 return NO;
         }

@@ -54,6 +54,9 @@ typedef struct {
 @property (nonatomic, readonly) BOOL configured;
 
 - (instancetype)initWithDevice:(id<MTLDevice>)device;
+
+/* The element that owns the renderer, asked whether its pipeline is live. */
+@property (nonatomic, assign) GstElement *element;
 - (BOOL)configureWithWidth:(int)width
                     height:(int)height
                     format:(GstVideoFormat)format;

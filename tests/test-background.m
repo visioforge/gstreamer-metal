@@ -143,6 +143,17 @@ count_log (GstDebugCategory * category, GstDebugLevel level, const gchar * file,
     log_lines++;
 }
 
+/* --- A source that is not live: a file --- */
+
+static gboolean
+not_live (GstPad * pad, GstObject * parent, GstQuery * query)
+{
+  if (GST_QUERY_TYPE (query) != GST_QUERY_LATENCY)
+    return gst_pad_query_default (pad, parent, query);
+  gst_query_set_latency (query, FALSE, 0, GST_CLOCK_TIME_NONE);
+  return TRUE;
+}
+
 /* --- Frames --- */
 
 typedef struct
@@ -424,6 +435,19 @@ run (const Case * c)
   gpu_refuses (MTLCommandBufferErrorOutOfMemory);
   first = push (h, c, 100);
   CHECK (first == -1, "another error in the background fails (%d)", first);
+  gst_harness_teardown (h);
+
+  /* A file export: a refusal is an error, no picture is repeated */
+  gpu_works ();
+  app ("DidBecomeActive");
+  h = start (c);
+  gst_pad_set_query_function (h->srcpad, not_live);
+  first = push (h, c, 100);
+  app ("DidEnterBackground");
+  gpu_refuses (MTLCommandBufferErrorNotPermitted);
+  second = push (h, c, 160);
+  CHECK (first > black && second == -1,
+      "not live: a refusal in the background fails (%d %d)", first, second);
   gst_harness_teardown (h);
 
   /* The same code, but the app is in front */
