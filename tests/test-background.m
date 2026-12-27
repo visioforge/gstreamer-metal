@@ -240,14 +240,15 @@ push (GstHarness * h, const Case * c, guint8 grey)
           guint8 *data = GST_VIDEO_FRAME_COMP_DATA (&f, comp);
           int got = data[y * GST_VIDEO_FRAME_COMP_STRIDE (&f, comp) +
               x * GST_VIDEO_FRAME_COMP_PSTRIDE (&f, comp)];
-          if (ABS (got - want) > 1)
+          /* RGB and back moves a level by a step or two */
+          if (ABS (got - want) > 3)
             level = -2;
         }
     }
     gst_video_frame_unmap (&f);
   }
-  /* The aggregator rounds a frame's time to its own frame count */
-  if (ABS (GST_CLOCK_DIFF (GST_BUFFER_PTS (out), at)) > 1)
+  /* The aggregator counts frames, the test adds up a rounded duration */
+  if (ABS (GST_CLOCK_DIFF (GST_BUFFER_PTS (out), at)) > FRAME / 100)
     level = -3;
   gst_buffer_unref (out);
   return level;
@@ -295,7 +296,7 @@ run (const Case * c)
     first = push (h, c, grey);
     second = push (h, c, grey);
     int third = push (h, c, grey);
-    CHECK (first == live && second == live && third == live,
+    CHECK (live >= black && first == live && second == live && third == live,
         "cycle %d: the last picture repeated (%d %d %d, was %d)", cycle, first,
         second, third, live);
     CHECK (commits == before + 1, "cycle %d: one refused commit (%d)", cycle,
