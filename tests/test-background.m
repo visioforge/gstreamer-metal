@@ -352,6 +352,20 @@ run (const Case * c)
     CHECK (first > black && first < live, "new input size: live again (%d)",
         first);
     live = first;
+
+    /* Frames that pass through leave no picture to go back to */
+    if (g_str_equal (c->in_format, c->out_format)) {
+      set_input_size (h, c, c->out_size);
+      push (h, c, 160);
+      app ("DidEnterBackground");
+      gpu_refuses (MTLCommandBufferErrorNotPermitted);
+      set_input_size (h, c, 48);
+      first = push (h, c, 160);
+      CHECK (first == black, "black after a passthrough, no old picture (%d)",
+          first);
+      gpu_works ();
+      app ("DidBecomeActive");
+    }
     set_input_size (h, c, 64);
   }
 

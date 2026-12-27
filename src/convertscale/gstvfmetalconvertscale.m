@@ -307,6 +307,14 @@ gst_vf_metal_convertscale_set_caps (GstBaseTransform * trans,
       gst_video_format_to_string (inFmt), inW, inH,
       gst_video_format_to_string (outFmt), outW, outH);
 
+  /* The renderer does not see the frames that pass through: the picture it
+   * holds is not the last one any more. */
+  if (passthrough && self->renderer) {
+    @autoreleasepool {
+      [(__bridge MetalConvertScaleRenderer *)self->renderer cleanup];
+    }
+  }
+
   if (!passthrough && self->renderer &&
       !gst_vf_metal_convertscale_configure_renderer (self)) {
     GST_ERROR_OBJECT (self, "Failed to configure Metal renderer");
